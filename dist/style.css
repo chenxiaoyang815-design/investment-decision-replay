@@ -78,6 +78,7 @@ footer{font-size:.875rem;padding:20px 0 28px}
 .ticker-form label{display:block;margin-bottom:4px}
 .ticker-form input{width:min(100%,18rem);border:1px solid var(--border,#cbdadd);border-radius:8px;padding:9px 10px;font:inherit}
 .ticker-form > div:first-child{flex:1 1 14rem;min-width:0}
+.ticker-form[hidden]{display:none}
 #ticker-results:empty,#ticker-status:empty,#active-ticker:empty,#data-detail:empty{display:none}
 #ticker-results,#ticker-pager:not([hidden]){margin-bottom:12px}
 #data-detail:not(:empty){margin-top:12px;padding:12px;border:1px solid #cbdadd;border-radius:8px;overflow-wrap:anywhere}

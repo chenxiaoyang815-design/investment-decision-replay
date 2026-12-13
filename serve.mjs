@@ -8,6 +8,7 @@ import { MarketError } from './market.mjs';
 import { describeExtraOperations, describeOpenOperations, getOperation, isUncacheableOperation, loadOperationExample, parseOperationRequest, queryOperation } from './fuyao-endpoints.mjs';
 import { parquetRequest, readParquetPage } from './fuyao-parquet.mjs';
 import { assetTypes, loadNewsDetail, loadTickers, tickerQuery } from './fuyao-catalog.mjs';
+import { loadPublicExample, publicCatalog } from './public-data.mjs';
 
 const files = {
   '/': ['index.html', 'text/html'],
@@ -39,22 +40,27 @@ const dataCache = new Map();
 let dataInFlight = 0;
 const demoLimits = new Map();
 const demoWindow = 60_000;
+const localDataPaths = new Set(['/api/data/example','/api/data/query','/api/data/parquet','/api/data/detail','/api/tickers']);
+const caseDataCategories = new Set(['stock','index','calendar']);
+const demoCaps = {review:[50,10],market:[100,15],data:[160,35]};
 
 function demoAllowed(request,response,path,params) {
   if (!path.startsWith('/api/')) return true;
-  if (['/api/data','/api/data/example','/api/data/query','/api/data/parquet','/api/data/detail','/api/tickers'].includes(path) &&
-      !(path === '/api/data' && params.size === 1 && ['stock','index','calendar'].includes(params.get('category')))) {
-    json(response,403,{code:'demo_scope',message:'公开演示仅开放固定案例的历史日线和交易日历。完整查询可在本地使用。'});
+  if (localDataPaths.has(path) ||
+      (path === '/api/data' && (params.size !== 1 || !hasDataCategory(params.get('category'))))) {
+    json(response,403,{code:'demo_scope',message:'公开演示使用工作台提供的样例参数。自定义查询可在本地使用。'});
     return false;
   }
   const now = Date.now();
-  const group = path === '/api/review' ? 'review' : 'data';
+  const group = path === '/api/review' ? 'review' : path === '/api/market' ? 'market' : 'data';
   const key = (request.headers['cf-connecting-ip'] || request.socket.remoteAddress) + '|' + group;
   for (const [id,limit] of demoLimits) if (limit.until <= now) demoLimits.delete(id);
   const globalKey = 'all|'+group;
   const counters = [globalKey,key].map(id=>demoLimits.get(id) ?? {count:0,until:now+demoWindow});
-  if (demoLimits.size > 10000 || counters.some((limit,i)=>limit.count >= (group === 'review' ? [50,10] : [160,35])[i])) {
-    response.setHeader('Retry-After','60');
+  const exhausted = counters.filter((limit,i)=>limit.count >= demoCaps[group][i]);
+  if (demoLimits.size > 10000 || exhausted.length) {
+    const retryAt = exhausted.length ? Math.max(...exhausted.map(limit=>limit.until)) : now+demoWindow;
+    response.setHeader('Retry-After',String(Math.ceil((retryAt-now)/1000)));
     json(response,429,{code:'rate_limit',message:'公开演示请求较多，请稍后重试。'});
     return false;
   }
@@ -65,7 +71,7 @@ function demoAllowed(request,response,path,params) {
   return true;
 }
 
-function cachedData(key,load) {
+function cachedData(key,load,ttl = 60_000) {
   const now = Date.now();
   const entry = dataCache.get(key);
   if (entry?.expires > now) return entry.promise;
@@ -73,11 +79,14 @@ function cachedData(key,load) {
   for (const [id,value] of dataCache) if (value.expires <= now) dataCache.delete(id);
   if (dataCache.size >= 128) dataCache.delete(dataCache.keys().next().value);
   dataInFlight++;
-  const cached = {expires:now+60_000,promise:null};
+  const cached = {expires:Infinity,promise:null};
   cached.promise = Promise.resolve().then(load).catch(error=>{
     if (dataCache.get(key) === cached) dataCache.delete(key);
     throw error;
-  }).finally(()=>dataInFlight--);
+  }).finally(()=>{
+    cached.expires = Date.now()+ttl;
+    dataInFlight--;
+  });
   dataCache.set(key,cached);
   return cached.promise;
 }
@@ -89,7 +98,20 @@ function json(response,status,value) {
 async function serveDataRequest(path,params,response) {
   try {
     if (path === '/api/data/catalog') {
-      return json(response,200,{categories:[...describeCategories(),...describeExtraOperations()],operations:describeOpenOperations(),assets:assetTypes});
+      const categories = describeCategories();
+      const extra = describeExtraOperations();
+      const operations = describeOpenOperations();
+      return json(response,200,{categories:publicDemo ? publicCatalog(categories,extra,operations) : [...categories,...extra],
+        operations,assets:assetTypes,publicDemo});
+    }
+    if (path === '/api/data/preview' && publicDemo) {
+      if (params.size !== 1 || !params.has('operation')) throw new MarketError('input','公开样例只接受一个接口名称。');
+      const operation = getOperation(params.get('operation'));
+      const ttl = operation.path.startsWith('/api/dump/') ? 1_800_000 : 300_000;
+      return json(response,200,await cachedData(JSON.stringify(['preview',operation.path]),()=>loadPublicExample(operation),ttl));
+    }
+    if (path === '/api/data/preview') {
+      return json(response,404,{code:'not_found',message:'此入口用于公开演示。'});
     }
     if (path === '/api/data/example') {
       if (params.size !== 1 || !params.has('operation')) throw new MarketError('input','示例参数无效。');
@@ -130,8 +152,9 @@ async function serveDataRequest(path,params,response) {
     const category = params.get('category');
     if (!hasDataCategory(category)) return json(response,404,{message:'请选择界面中提供的数据类别。'});
     const selection = selectedTicker(category,params.get('code'),params.get('asset_type'));
+    const ttl = publicDemo && !caseDataCategories.has(category) ? 300_000 : 60_000;
     return json(response,200,await cachedData(JSON.stringify([category,selection]),
-      ()=>loadDataCategory(category,process.env,fetch,selection)));
+      ()=>loadDataCategory(category,process.env,fetch,selection),ttl));
   } catch (error) {
     const statuses = {input:400,not_found:404,not_ready:404,unsupported:422,rate_limit:429,too_large:413};
     const timeout = ['TimeoutError','AbortError'].includes(error.name) || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
@@ -227,7 +250,7 @@ const server = createServer(async (request, response) => {
     await serveReview(request,response);
     return;
   }
-  if (['/api/data','/api/data/catalog','/api/data/example','/api/data/query','/api/data/parquet','/api/data/detail','/api/tickers'].includes(pathname) && request.method === 'GET') {
+  if ((['/api/data','/api/data/catalog','/api/data/preview'].includes(pathname) || localDataPaths.has(pathname)) && request.method === 'GET') {
     await serveDataRequest(pathname,searchParams,response);
     return;
   }

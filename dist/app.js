@@ -1,4 +1,4 @@
-import { renderDataResults } from './data-results.js?v=3';
+import { renderDataResults, renderStructuredData } from './data-results.js?v=4';
 import { cases, liveCase, withCaseData, timeline, candidates } from './core.js?v=4';
 
 const get = id => document.getElementById(id);
@@ -343,18 +343,8 @@ let inventory = null;
 let directoryLoading = false;
 let flashCursorRequest = null;
 let exampleRequest = null;
-
-function buildTable(columns,caption) {
-  const table = make('table');
-  table.setAttribute('aria-label',caption);
-  const head = table.createTHead().insertRow();
-  for (const title of columns) {
-    const cell = make('th',title);
-    cell.scope = 'col';
-    head.append(cell);
-  }
-  return table;
-}
+let publicDemo = false;
+const dataTimeFormat = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'});
 
 function renderGroupSwitch(target,groups,active,onSelect) {
   const nodes = groups.map(([id,name])=>{
@@ -387,7 +377,7 @@ function updateCategories(preferred) {
   get('reset-ticker').hidden = !activeTicker;
   get('active-ticker').textContent = activeTicker ?
     [activeTicker.name,activeTicker.code,assetLabels[activeTicker.asset]].filter(Boolean).join(' · ') :
-    '查询范围 · 各类别的示例标的';
+    (publicDemo ? '查询范围 · 各接口的示例参数' : '查询范围 · 各类别的示例标的');
   renderOperationForm();
   resetExplorer();
 }
@@ -399,11 +389,17 @@ async function loadCatalog() {
     const payload = await response.json();
     catalog = payload.categories;
     operations = new Map((payload.operations ?? []).map(entry=>[entry.id,entry]));
+    publicDemo = payload.publicDemo === true;
+    if (publicDemo) {
+      get('ticker-form').hidden = true;
+      get('data-help').textContent = '选择一项查看真实样例。明细表支持翻页，可切换图表、核对原始字段。';
+    }
     if (inventory) renderDirectory();
     queryGroup = catalog.find(item=>item.id === 'stock')?.group ?? '';
     assetLabels = payload.assets;
     get('ticker-asset').append(...Object.entries(assetLabels).map(([id,label])=>new Option(label,id)));
     updateCategories();
+    if (publicDemo && location.hash === '#data') loadExplorer();
   } catch {
     get('ticker-status').textContent = '数据目录暂时无法加载。刷新页面后可重试。';
   }
@@ -489,12 +485,12 @@ async function showDataDetail(kind,id) {
     if (data.points.length) {
       const approved = {title:data.title,source:data.source,period:data.period,points:data.points};
       renderDataResults(target,{data:approved,source:'扶摇金融数据',label:'公告摘要',operation:'/api/news/'+kind+'/detail',
-        rawLabel:'接口提供的摘要字段'},{renderFields:showStructuredResponse});
+        rawLabel:'接口提供的摘要字段'});
     }
     if (!data.points.length) {
       const summary = {title:data.title,source:data.source,publishedAt:data.publishedAt,summary:data.summary};
       renderDataResults(target,{data:summary,source:'扶摇金融数据',label:'资讯字段',operation:'/api/news/'+kind+'/detail',
-        rawLabel:'接口提供的摘要字段'},{renderFields:showStructuredResponse});
+        rawLabel:'接口提供的摘要字段'});
       if (!data.summary) target.append(make('p','可通过上方原文链接阅读完整内容。','sub'));
     }
   } catch(error) {
@@ -521,7 +517,7 @@ function renderOperationForm() {
   exampleRequest = null;
   const operation = currentQuery();
   const form = get('operation-form');
-  form.hidden = !operation?.fields;
+  form.hidden = publicDemo || !operation?.fields;
   get('operation-inputs').replaceChildren();
   if (form.hidden) return;
   get('operation-doc').href = operation.doc;
@@ -628,54 +624,6 @@ async function loadFlashCursor() {
   }
 }
 
-function showStructuredResponse(value,depth = 0) {
-  if (value == null || typeof value !== 'object') return make('span',value == null ? '—' : String(value));
-  const list = Array.isArray(value);
-  const entries = Object.entries(value);
-  if (!entries.length) return make('p',list ? '该列表无记录。' : '该对象无字段。','sub');
-  if (depth >= 5) return make('pre',JSON.stringify(value,null,2),'structured-json');
-  if (list && value.every(item=>item && typeof item === 'object' && !Array.isArray(item))) {
-    const table = buildTable([...new Set(value.slice(0,50).flatMap(item=>Object.keys(item)))],'扶摇数据记录');
-    const body = table.createTBody();
-    const columns = Array.from(table.tHead.rows[0].cells,cell=>cell.textContent);
-    for (const item of value.slice(0,50)) {
-      const row = body.insertRow();
-      for (const key of columns) {
-        const cell = row.insertCell();
-        const field = item[key];
-        if (field && typeof field === 'object') {
-          const details = make('details');
-          details.append(make('summary',Array.isArray(field) ? '查看 '+field.length+' 项' : '查看字段'));
-          details.addEventListener('toggle',()=>{
-            if (details.open && details.childElementCount === 1) details.append(showStructuredResponse(field,depth+1));
-          });
-          cell.append(details);
-        } else cell.textContent = field == null ? '—' : String(field);
-      }
-    }
-    const wrapper = make('div',undefined,'structured-table');
-    wrapper.append(table);
-    if (value.length>50) wrapper.append(make('p','显示前 50 条，共 '+value.length+' 条，完整结果可下载。','sub'));
-    return wrapper;
-  }
-  const properties = make('dl',undefined,'structured-fields');
-  for (const [key,item] of entries.slice(0,50)) {
-    const term = make('dt',list ? String(Number(key)+1) : key);
-    const data = make('dd');
-    if (item && typeof item === 'object') {
-      const details = make('details');
-      details.append(make('summary',Array.isArray(item) ? item.length+' 条' : '查看字段'));
-      details.addEventListener('toggle',()=>{
-        if (details.open && details.childElementCount === 1) details.append(showStructuredResponse(item,depth+1));
-      });
-      data.append(details);
-    } else data.append(showStructuredResponse(item,depth+1));
-    properties.append(term,data);
-  }
-  if (entries.length>50) properties.append(make('dd','显示前 50 项，完整结果可下载。'));
-  return properties;
-}
-
 function showParquetPreview(target,operation) {
   const dataset = operation.id.split('/').at(-2);
   const form = make('form',undefined,'parquet-preview-controls');
@@ -723,8 +671,7 @@ function showParquetPreview(target,operation) {
       message.textContent = data.totalRows ? '文件第 '+(data.rowStart+1).toLocaleString('zh-CN')+'–'+
         data.rowEnd.toLocaleString('zh-CN')+' 行 · 全文件 '+data.totalRows.toLocaleString('zh-CN')+' 行' : '此文件没有记录。';
       contents.replaceChildren();
-      renderDataResults(contents,{...data,fileRowStart:data.rowStart,label:operation.label+'预览',rawLabel:'当前文件分段 · 含完整记录字段'},
-        {renderFields:showStructuredResponse});
+      renderDataResults(contents,{...data,fileRowStart:data.rowStart,label:operation.label+'预览',rawLabel:'当前文件分段 · 含完整记录字段'});
     } catch(error) {
       if (form.isConnected && (controller.signal === signal)) {
         message.textContent = signal.aborted ? '读取文件分段超时。' : error.message;
@@ -738,16 +685,29 @@ function showParquetPreview(target,operation) {
 
 function renderOperationResult(result,operation) {
   const status = get('data-status');
-  status.textContent = result.state === 'unconfigured' ? '待配置扶摇 API Key' : '已读取扶摇数据';
-  const source = make('a','接口文档');
-  source.href = result.doc ?? operation.doc;
+  status.textContent = result.state === 'unconfigured' ? '待配置扶摇 API Key' :
+    result.state === 'empty' ? '当前样例无记录' : publicDemo ? '已读取真实样例' : '已读取扶摇数据';
+  const source = make('a',result.sourceUrl ? '查看原文' : '接口文档');
+  source.href = result.sourceUrl ?? result.doc ?? operation.doc;
   source.target = '_blank';
   source.rel = 'noopener noreferrer';
   const bar = make('div',undefined,'query-source');
   bar.append(make('span',result.source,'badge neutral'),source);
   if (result.requestId) bar.append(make('span','请求编号 '+result.requestId,'sub'));
+  if (result.fetchedAt) bar.append(make('span','获取于 '+dataTimeFormat.format(new Date(result.fetchedAt))+' UTC+8','sub'));
   get('data-source').append(bar);
-  if (result.state !== 'ok') return;
+  if (result.state !== 'ok' && result.state !== 'empty') return;
+  if (publicDemo && result.parameters) {
+    const parameters = make('details',undefined,'result-metadata');
+    parameters.append(make('summary','样例查询参数'),renderStructuredData(result.parameters));
+    get('data-source').append(parameters);
+  }
+  if (result.fileRowStart != null) {
+    const count = value=>value.toLocaleString('zh-CN');
+    const message = result.rowEnd ? '文件第 '+count(result.rowStart+1)+'–'+count(result.rowEnd)+' 行 · 全文件 '+count(result.totalRows)+' 行' :
+      '此文件没有记录。';
+    get('data-source').append(make('p',message,'sub'));
+  }
   if (result.download) {
     const link = make('a','下载 Parquet 文件','inline-link');
     link.href = result.download;
@@ -763,7 +723,7 @@ function renderOperationResult(result,operation) {
     showParquetPreview(target,operation);
     return;
   }
-  renderDataResults(get('data-results'),{...result,label:operation.label},{renderFields:showStructuredResponse});
+  renderDataResults(get('data-results'),{...result,label:operation.label},{defaultMode:publicDemo ? 'table' : undefined});
 }
 
 function resetExplorer() {
@@ -784,10 +744,10 @@ async function loadExplorer() {
   if (!category) return;
   const extended = Boolean(operation?.fields);
   const form = get('operation-form');
-  if (extended && !form.reportValidity()) return;
+  if (extended && !publicDemo && !form.reportValidity()) return;
   resetExplorer();
   const query = extended ? new URLSearchParams({operation:category}) : new URLSearchParams({category});
-  if (extended) {
+  if (extended && !publicDemo) {
     for (const [name,value] of new FormData(form)) if (value.trim()) query.set(name,value.trim());
   }
   if (!extended && activeTicker && operation?.assets.length) {
@@ -798,9 +758,11 @@ async function loadExplorer() {
   explorerRequest = controller;
   get('load-data').disabled = true;
   get('data-status').textContent = '正在读取数据…';
-  const timer = setTimeout(() => controller.abort(),extended ? 35000 : 20000);
+  const timeout = extended ? (publicDemo ? 47000 : 35000) : 20000;
+  const timer = setTimeout(() => controller.abort(),timeout);
   try {
-    const result = await fetch((extended ? './api/data/query?' : './api/data?') + query,{signal:controller.signal});
+    const endpoint = extended ? (publicDemo ? './api/data/preview?' : './api/data/query?') : './api/data?';
+    const result = await fetch(endpoint + query,{signal:controller.signal});
     const data = await result.json().catch(() => null);
     if (explorerRequest !== controller) return;
     if (!result.ok) throw new Error(data?.message ?? '数据请求失败。');
@@ -816,14 +778,14 @@ async function loadExplorer() {
     const line = make('div',undefined,'query-source');
     line.append(make('span',data.source,'badge neutral'),source);
     if (data.requestId) line.append(make('span','请求编号 '+data.requestId,'sub'));
-    const format = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'});
     const symbols = data.symbols?.split(',').join('、');
     const facts = [symbols && !data.note.includes(symbols) && '标的 '+symbols,data.note,data.dataTime && '数据时点 ' + data.dataTime,
-      data.fetchedAt && '获取于 ' + format.format(new Date(data.fetchedAt)) + ' UTC+8'].filter(Boolean);
+      data.fetchedAt && '获取于 ' + dataTimeFormat.format(new Date(data.fetchedAt)) + ' UTC+8'].filter(Boolean);
     get('data-source').append(line,make('p',facts.join(' · '),'sub'));
     if (!Object.hasOwn(data,'rawData')) return;
     renderDataResults(get('data-results'),{...data,label:operation.label},{
-      onDetail:id=>showDataDetail(category === 'flash' ? 'article' : 'notice',id)
+      onDetail:publicDemo ? undefined : id=>showDataDetail(category === 'flash' ? 'article' : 'notice',id),
+      defaultMode:publicDemo ? 'table' : undefined
     });
   } catch(error) {
     if (explorerRequest === controller) {
@@ -872,12 +834,13 @@ function renderDirectory() {
     source.rel = 'noopener noreferrer';
     body.append(source);
     const operation = operations.get(item.path);
-    if (operation) body.append(button('在工作台查询',()=>{
+    if (operation) body.append(button(publicDemo ? '查看样例明细' : '在工作台查询',()=>{
       activeTicker = null;
       directorySelection = operation;
       queryGroup = operation.group;
       updateCategories(operation.id);
       location.hash = 'data';
+      if (publicDemo) loadExplorer();
       requestAnimationFrame(()=>get('load-data').focus());
     },'secondary'));
     details.append(summary,body);
@@ -934,6 +897,7 @@ function changeWorkspace() {
     else get(id).removeAttribute('aria-current');
   }
   if (directory) loadDirectory();
+  if (publicDemo && route === 'data' && !explorerRequest && !get('data-results').firstChild) loadExplorer();
   if (route === 'checklist') get('checklist').scrollIntoView({block:'start'});
   else if (route === 'review' || data) window.scrollTo(0,0);
 }

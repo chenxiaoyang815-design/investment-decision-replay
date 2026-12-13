@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="按交易时点还原投资决策，把复盘发现保存到下次决策清单。">
   <title>决策回看</title>
-  <link rel="stylesheet" href="./style.css?v=12">
-  <script type="module" src="./app.js?v=14"></script>
+  <link rel="stylesheet" href="./style.css?v=13">
+  <script type="module" src="./app.js?v=15"></script>
 </head>
 <body>
   <header class="top"><div class="wrap top-inner">
@@ -64,7 +64,7 @@
           <label for="custom-focus">想复盘的问题</label>
           <input id="custom-focus" type="text" maxlength="160" aria-describedby="custom-focus-help"
             placeholder="例如：哪些证据能检验我当时的判断？" autocomplete="off">
-          <p class="sub" id="custom-focus-help">最多 160 字。点击生成后，此问题会发送给 OpenAI。请勿填写个人信息。</p>
+          <p class="sub" id="custom-focus-help">最多 160 字。点击生成后，此问题会发送给当前复盘模型。请勿填写个人信息。</p>
         </div>
         <p class="sub" id="ai-scope">AI 使用模拟理由、公开交易所信息和当前视角的行情摘要。</p>
         <div class="actions"><button id="run-ai" class="primary">生成 AI 复盘</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
@@ -85,7 +85,7 @@
       </section>
     <section id="data-explorer" class="panel" aria-labelledby="data-title">
       <div class="panel-head">
-        <div><h2 id="data-title">查询数据</h2><p class="sub">选择数据类别可直接查示例，也可先搜索并选定标的。</p></div>
+        <div><h2 id="data-title">查询数据</h2><p class="sub" id="data-help">选择数据类别可直接查示例，也可先搜索并选定标的。</p></div>
         <span class="badge neutral" id="query-count" hidden></span>
       </div>
       <form id="ticker-form" class="ticker-form">

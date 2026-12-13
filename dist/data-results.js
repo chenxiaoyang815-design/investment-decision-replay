@@ -2,6 +2,7 @@ import {rawAt,queryCollections,resultCharts,describeFields,fieldText,curvePoint}
 import {drawResultChart} from './data-plot.js';
 
 const pageSize = 12;
+const fieldPageSize = 24;
 
 function element(tag,text,className) {
   const node = document.createElement(tag);
@@ -76,6 +77,66 @@ function pagination(total,size,draw,unit = '条') {
   return {controls,show};
 }
 
+export function renderStructuredData(value,depth = 0) {
+  if (value == null || typeof value !== 'object') return element('span',value ?? '—');
+  const list = Array.isArray(value);
+  const entries = Object.entries(value);
+  if (!entries.length) return element('p',list ? '该列表无记录。' : '该对象无字段。','sub');
+  if (depth >= 5) return element('pre',JSON.stringify(value,null,2),'structured-json');
+  const inline = item=>{
+    if (item == null || typeof item !== 'object') return element('span',item ?? '—');
+    const details = element('details');
+    details.append(element('summary',Array.isArray(item) ? '查看 '+item.length+' 项' : '查看字段'));
+    details.addEventListener('toggle',()=>{
+      if (details.open && details.childElementCount === 1) details.append(renderStructuredData(item,depth+1));
+    });
+    return details;
+  };
+  const wrapper = element('div');
+  const objectRows = list && value.every(item=>item && typeof item === 'object' && !Array.isArray(item));
+  let draw;
+  if (objectRows) {
+    const scrolling = element('div',undefined,'structured-table');
+    scrolling.tabIndex = 0;
+    scrolling.setAttribute('aria-label','完整字段表，可横向滚动');
+    const table = element('table');
+    table.setAttribute('aria-label','完整字段');
+    const columns = [...new Set(value.flatMap(item=>Object.keys(item)))];
+    const head = table.createTHead().insertRow();
+    for (const key of columns) {
+      const cell = element('th',key);
+      cell.scope = 'col';
+      head.append(cell);
+    }
+    const body = table.createTBody();
+    scrolling.append(table);
+    wrapper.append(scrolling);
+    draw = (start,end)=>{
+      body.replaceChildren();
+      for (const item of value.slice(start,end)) {
+        const row = body.insertRow();
+        for (const key of columns) row.insertCell().append(inline(Object.hasOwn(item,key) ? item[key] : null));
+      }
+    };
+  } else {
+    const properties = element('dl',undefined,'structured-fields');
+    wrapper.append(properties);
+    draw = (start,end)=>{
+      properties.replaceChildren();
+      for (const [key,item] of entries.slice(start,end)) {
+        const term = element('dt',list ? Number(key)+1 : key);
+        const data = element('dd');
+        data.append(inline(item));
+        properties.append(term,data);
+      }
+    };
+  }
+  const pager = pagination(entries.length,fieldPageSize,draw,list ? '条' : '项');
+  if (entries.length > fieldPageSize) wrapper.append(pager.controls);
+  pager.show();
+  return wrapper;
+}
+
 function model(result,group) {
   if (group.curated) {
     const rows = result.rows.map(row=>({...row,raw:rawAt(result.rawData,row.rawPath ?? []),chartLabel:row.chartLabel ?? row.cells.find(cell=>typeof cell === 'string')}));
@@ -115,7 +176,7 @@ function sourceActions(container,row,onDetail,onPick) {
   }
 }
 
-export function renderDataResults(target,result,{onDetail,onPick,renderFields} = {}) {
+export function renderDataResults(target,result,{onDetail,onPick,defaultMode} = {}) {
   const rawData = Object.hasOwn(result,'rawData') ? result.rawData : result.data;
   const groups = result.rows ? [{name:'查询记录',path:[],items:null,curated:true}] : queryCollections(rawData);
   if (result.fileRowStart != null && Array.isArray(rawData?.item) && rawData.item.length) {
@@ -162,7 +223,7 @@ export function renderDataResults(target,result,{onDetail,onPick,renderFields} =
     selected = selectedRecord;
     metric = 0;
     rawScope = 'all';
-    mode = charts.length ? 'chart' : 'table';
+    mode = defaultMode === 'table' || !charts.length ? 'table' : 'chart';
     count.textContent = rows.length+' 条记录'+(groups.length > 1 || stack.length ? ' · '+group.name : '')+
       (result.missing?.length ? ' · 缺少交易日 '+result.missing.join('、') : '');
     scope.replaceChildren();
@@ -231,7 +292,7 @@ export function renderDataResults(target,result,{onDetail,onPick,renderFields} =
     wrap.setAttribute('aria-label','记录明细表，可横向滚动');
     const table = element('table');
     table.setAttribute('aria-label','查询记录明细');
-    if (!group.items && !group.curated && rows[0].raw && renderFields &&
+    if (!group.items && !group.curated && rows[0].raw &&
         typeof rows[0].raw === 'object' && !Array.isArray(rows[0].raw)) {
       const body = table.createTBody();
       for (const {key,label} of columns) {
@@ -245,7 +306,7 @@ export function renderDataResults(target,result,{onDetail,onPick,renderFields} =
           const details = element('details');
           details.append(element('summary',Array.isArray(value) ? fieldText(key,value) : '查看字段'));
           details.addEventListener('toggle',()=>{
-            if (details.open && details.childElementCount === 1) details.append(renderFields(value));
+            if (details.open && details.childElementCount === 1) details.append(renderStructuredData(value));
           });
           cell.append(details);
         } else {
@@ -332,11 +393,11 @@ export function renderDataResults(target,result,{onDetail,onPick,renderFields} =
         record.append(links);
       }
     }
-    if (!group.curated && row.raw && typeof row.raw === 'object' && renderFields) {
+    if (row.raw && typeof row.raw === 'object') {
       const fields = element('details');
       fields.append(element('summary','展开全部字段'));
       fields.addEventListener('toggle',()=>{
-        if (fields.open && fields.childElementCount === 1) fields.append(renderFields(row.raw));
+        if (fields.open && fields.childElementCount === 1) fields.append(renderStructuredData(row.raw));
       });
       record.append(fields);
     }
