@@ -1,4 +1,4 @@
-import { cases, timeline, candidates, reviewWithDevice } from './core.js';
+import { cases, liveCase, withLiveMarket, timeline, candidates, reviewWithDevice } from './core.js';
 
 const get = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -14,9 +14,10 @@ const button = (text, action, style) => {
   return node;
 };
 const key = 'decision-replay-checklist-v1';
-let record = cases.normal;
+let record = liveCase;
 let view = 'before';
 let active = null;
+let marketRequest = null;
 let saved = [];
 try {
   const cached = JSON.parse(localStorage.getItem(key) ?? '[]');
@@ -29,6 +30,11 @@ try {
 const labels = { before:['当时可知',''], after:['事后公开','post'], unknown:['时点待确认','caution'] };
 const formatTime = time => time?.replace('T',' ').replace('+08:00',' UTC+8') ?? '时间未知';
 function renderTimeline() {
+  get('symbol').textContent = record.symbol ?? '示例证券 A';
+  get('trade-label').textContent = record.tradeLabel ?? '买入 100 股 · ¥10.00';
+  get('decision-at').textContent = record.decisionAt.slice(0,16).replace('T',' ');
+  get('data-label').textContent = record.id === 'live' ? '真实来源 · 模拟交易' : '构造数据';
+  get('market-strip').hidden = record.id !== 'live';
   for (const mode of ['before','full']) get(mode).setAttribute('aria-pressed', String(mode === view));
   get('view-hint').textContent = view === 'before' ? '截至交易发生时已知的记录。' : '包含事后公开和时点待确认的记录。';
   get('warnings').replaceChildren(...record.warnings.map(text => make('p', text)));
@@ -40,14 +46,23 @@ function renderTimeline() {
     const header = make('span', undefined, 'row-top');
     const [label, tone] = labels[row.period];
     header.append(make('span', row.kind, 'badge neutral'), make('span', label, 'badge ' + tone));
-    if (row.state === 'conflict') header.append(make('span','数据冲突','badge caution'));
+    if (row.state) header.append(make('span',row.state === 'conflict' ? '数据冲突' : '数据缺失','badge caution'));
     header.append(make('span', formatTime(row.time), 'row-time'));
     main.append(header, make('strong', row.title));
     summary.append(main);
     const evidence = make('dl');
     for (const [name, value] of Object.entries({
-      '证据编号':row.id, '来源':row.source, '公开或记录时间':formatTime(row.known), ...row.fields
+      '证据编号':row.id, '来源':row.source, '可知时间归类依据':formatTime(row.known), ...row.fields
     })) evidence.append(make('dt', name), make('dd', value));
+    if (row.sourceUrl) {
+      const link = make('a','查看原始来源');
+      link.href = row.sourceUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const value = make('dd');
+      value.append(link);
+      evidence.append(make('dt','来源链接'),value);
+    }
     details.append(summary, evidence);
     return details;
   });
@@ -141,6 +156,39 @@ function showRules() {
   get('review-status').textContent = '规则复盘 · 依据当前视角中的证据。';
   renderFindings(candidates(record, view));
 }
+async function loadMarket() {
+  marketRequest?.abort();
+  const controller = new AbortController();
+  marketRequest = controller;
+  record = liveCase;
+  resetReview();
+  renderTimeline();
+  get('reload-market').disabled = true;
+  get('market-status').textContent = '正在读取东方财富历史日线…';
+  const timer = setTimeout(() => controller.abort(),12000);
+  try {
+    const response = await fetch('./api/market', { signal:controller.signal, cache:'no-store' });
+    const market = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(market?.message ?? '行情服务无响应。');
+    if (!market || !Array.isArray(market.bars) || !Array.isArray(market.missing)) throw new Error('行情服务返回格式异常。');
+    if (marketRequest !== controller) return;
+    record = withLiveMarket(market);
+    get('market-status').textContent = market.missing.length ?
+      '行情不完整，缺失记录已在对应时间段标记。' : '东方财富历史日线已加载 · 不复权';
+  } catch (error) {
+    if (marketRequest !== controller) return;
+    get('market-status').textContent = controller.signal.aborted ? '行情请求超时。' : error.message;
+    record = { ...liveCase, warnings:['本次未能验证行情，价格变动归因已暂停。'] };
+  } finally {
+    clearTimeout(timer);
+    if (marketRequest === controller) {
+      marketRequest = null;
+      get('reload-market').disabled = false;
+      resetReview();
+      renderTimeline();
+    }
+  }
+}
 async function showAI() {
   resetReview();
   const options = candidates(record, view);
@@ -181,14 +229,21 @@ for (const mode of ['before','full']) get(mode).addEventListener('click', () => 
   resetReview();
 });
 get('case').addEventListener('change', event => {
-  record = cases[event.target.value];
+  marketRequest?.abort();
+  marketRequest = null;
   view = 'before';
   get('reflection').value = '';
+  if (event.target.value === 'live') {
+    loadMarket();
+    return;
+  }
+  record = cases[event.target.value];
   renderTimeline();
   resetReview();
 });
 get('run-rules').addEventListener('click', showRules);
 get('run-ai').addEventListener('click', showAI);
+get('reload-market').addEventListener('click', loadMarket);
 renderTimeline();
 renderSaved();
-resetReview();
+loadMarket();

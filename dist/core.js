@@ -18,6 +18,52 @@ export const cases = {
   }), warnings:['盘中板块涨幅存在冲突，归因时排除该行情。'] }
 };
 
+const liveAt = '2025-04-07T10:30:00+08:00';
+export const liveCase = {
+  id:'live', title:'清明节后首个交易日', decisionAt:liveAt,
+  symbol:'贵州茅台 · 600519.SH', tradeLabel:'买入 100 股 · ¥1,500.00',
+  warnings:[],
+  rows:[
+    { id:'S1', kind:'事件', title:'上交所公布清明节休市安排', time:'2025-03-27',
+      known:'2025-03-27T23:59:59+08:00', source:'上海证券交易所 · 上证公告〔2025〕9号',
+      sourceUrl:'https://www.sse.com.cn/disclosure/announcement/general/c/c_20250327_10776462.shtml',
+      fields:{ '公开日':'2025-03-27', '内容摘要':'4 月 4 日至 6 日休市，4 月 7 日起照常开市。',
+        '时点口径':'原文仅标公开日期，取当日末作为可知时间上界，与真实发布时间有别。' } },
+    { id:'L1', kind:'当时理由', title:'记录节后市场情绪回暖假设', time:'2025-04-07T10:25:00+08:00',
+      known:'2025-04-07T10:25:00+08:00', source:'构造数据／模拟交易笔记',
+      fields:{ '原文':'假设节后市场情绪回暖，但没有记录可量化的盘中证据。',
+        '失效条件':'若市场宽度和行业表现无法支持该判断，则重新审视。' } },
+    { id:'L2', kind:'交易', title:'模拟买入贵州茅台', time:liveAt, known:liveAt,
+      source:'构造数据／模拟成交', fields:{ '成交价':'1,500.00 CNY/股','数量':'100 股',
+        '口径':'模拟时点和成交价格，不代表实盘成交或当时盘口。' } }
+  ]
+};
+
+export function withLiveMarket(market) {
+  const ids = { '2025-04-03':'K1','2025-04-07':'K2','2025-04-08':'K3' };
+  const rows = market.bars.map(bar => {
+    const closeAt = bar.date + 'T15:00:00+08:00';
+    return {
+      id:ids[bar.date], kind:'行情', title:bar.date.slice(5) + ' 收盘 ¥' + bar.close.toFixed(2),
+      time:closeAt, known:closeAt, source:market.source, sourceUrl:market.sourceUrl,
+      fields:{
+        '标的':market.code, '开盘/收盘':bar.open.toFixed(2) + ' / ' + bar.close.toFixed(2) + ' CNY/股',
+        '最高/最低':bar.high.toFixed(2) + ' / ' + bar.low.toFixed(2) + ' CNY/股',
+        '成交量':bar.volume + ' 手', '成交额':bar.turnover.toFixed(2) + ' CNY',
+        '原始字段':bar.raw, '接口获取时间':market.fetchedAt,
+        '时点口径':'不复权日线。日线按交易所 15:00 收盘边界归类，数据商实际入库时间未知。'
+      },
+      close:bar.close
+    };
+  });
+  for (const day of market.missing) {
+    rows.push({ kind:'数据状态', id:'gap-' + day, title:day + ' 日线缺失', time:day,
+      known:day + 'T15:00:00+08:00', source:market.source, sourceUrl:market.sourceUrl,
+      state:'missing', fields:{ '处理':'该交易日无有效行情，未补值。' } });
+  }
+  return { ...liveCase, rows:[...liveCase.rows,...rows] };
+}
+
 export function classify(row, cutoff) {
   const precise = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
   if (![row.known, cutoff].every(value => typeof value === 'string' && precise.test(value))) return 'unknown';
@@ -46,11 +92,27 @@ const templates = {
   outcome: { category:'已核实事实', title:'收盘价低于模拟成交价', detail:'按收盘价相对成交价计算，变化为 −2.0%，未计费用。这是结果层的价格变化。', ids:['T1','M2'],
     checklist:'记录结果时，分别保留观察区间、基准和费用口径。' },
   recollect: { category:'不确定因素', title:'当时的理由没有留档', detail:'现有材料能确认模拟交易记录。缺少同时期理由时，无法判断下单时采用过哪些证据。', ids:['T1'],
-    checklist:'在决策时留档理由、依据来源和判断失效条件。' }
+    checklist:'在决策时留档理由、依据来源和判断失效条件。' },
+  liveHypothesis: { category:'行为偏差待核实', title:'节后开市本身不能验证情绪回暖',
+    detail:'公开公告确认交易日安排，模拟笔记记录了情绪回暖假设。案例没有盘中市场宽度或行业数据来验证这个假设。',
+    ids:['S1','L1'], checklist:'记录情绪类判断时，补充观察时点、市场宽度和可推翻判断的指标。' },
 };
 
 export function candidates(record, view) {
-  const available = new Set(timeline(record, view).filter(row => !row.state).map(row => row.id));
+  const available = new Map(timeline(record, view).filter(row => !row.state).map(row => [row.id,row]));
+  if (record.id === 'live') {
+    const result = [{ key:'liveHypothesis', ...templates.liveHypothesis }];
+    if (available.has('K1') && available.has('K2')) {
+      const prior = available.get('K1').close;
+      const close = available.get('K2').close;
+      const change = ((close / prior - 1) * 100).toFixed(2);
+      result.push({ key:'liveClose', category:'行情事实', title:'节后首日收盘较节前收盘 ' + change + '%',
+        detail:'用 4 月 7 日收盘 ¥' + close.toFixed(2) + ' 与 4 月 3 日收盘 ¥' + prior.toFixed(2) +
+          ' 计算不复权收盘价变动。该结果在盘中决策后才可完整观察。',
+        ids:['K1','K2'], checklist:'复盘跨假期交易时，明确前收盘基准、复权口径和行情可知时点。' });
+    }
+    return result;
+  }
   const keys = record.id === 'missing' ? ['recollect','announcement','date'] : ['market','rationale','announcement','outcome','date'];
   return keys.filter(key => templates[key].ids.every(id => available.has(id))).map(key => ({ key, ...templates[key] }));
 }

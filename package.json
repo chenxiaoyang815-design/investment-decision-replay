@@ -2,5 +2,5 @@
   "name": "investment-decision-replay",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "node serve.mjs", "test": "node --test" }
+  "scripts": { "dev": "node serve.mjs", "test": "node --test test/*.test.js", "test:live": "node test-live.mjs" }
 }

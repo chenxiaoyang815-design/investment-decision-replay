@@ -19,6 +19,7 @@
       <p>还原当时的理由和证据，把这次复盘的发现带到下一次决策。</p></div>
       <label class="select-label" for="case">选择示例案例
         <select id="case">
+          <option value="live">真实行情 · 清明节后首个交易日</option>
           <option value="normal">板块上涨后跟进买入</option>
           <option value="missing">行情接口失败与理由缺失</option>
           <option value="conflict">同一时点行情冲突</option>
@@ -26,11 +27,15 @@
       </label>
     </section>
     <section class="summary" aria-label="交易摘要">
-      <div><span class="meta">标的</span><strong>示例证券 A</strong></div>
-      <div><span class="meta">模拟成交</span><strong>买入 100 股 · ¥10.00</strong></div>
-      <div><span class="meta">决策时点 · UTC+8</span><strong>2026.06.08 10:30</strong></div>
-      <span class="badge neutral">构造数据</span>
+      <div><span class="meta">标的</span><strong id="symbol"></strong></div>
+      <div><span class="meta">模拟成交</span><strong id="trade-label"></strong></div>
+      <div><span class="meta">决策时点 · UTC+8</span><strong id="decision-at"></strong></div>
+      <span class="badge neutral" id="data-label"></span>
     </section>
+    <div id="market-strip" class="market-strip" hidden>
+      <span id="market-status" role="status"></span>
+      <button id="reload-market" type="button" class="secondary">重新读取行情</button>
+    </div>
     <div id="warnings" class="warnings" role="status"></div>
     <div class="workspace">
       <section class="panel" aria-labelledby="timeline-title">
@@ -54,7 +59,7 @@
       <div class="panel-head"><div><h2 id="checklist-title">下次决策前</h2><p class="sub">编辑已保存的检查项。清单保存在当前浏览器。</p></div></div>
       <div id="saved"></div><p id="save-status" class="status" role="status"></p>
     </section>
-    <footer>示例数据仅用于演示历史决策复盘。</footer>
+    <footer>案例交易均为模拟。行情来源可在证据中查看。</footer>
   </main>
 </body>
 </html>
