@@ -1,0 +1,6 @@
+{
+  "name": "investment-decision-replay",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "node serve.mjs", "test": "node --test" }
+}

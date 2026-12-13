@@ -1,0 +1,194 @@
+import { cases, timeline, candidates, reviewWithDevice } from './core.js';
+
+const get = id => document.getElementById(id);
+const make = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+};
+const button = (text, action, style) => {
+  const node = make('button', text, style);
+  node.type = 'button';
+  node.addEventListener('click', action);
+  return node;
+};
+const key = 'decision-replay-checklist-v1';
+let record = cases.normal;
+let view = 'before';
+let active = null;
+let saved = [];
+try {
+  const cached = JSON.parse(localStorage.getItem(key) ?? '[]');
+  if (Array.isArray(cached)) saved = cached.filter(item => typeof item?.id === 'string' &&
+    typeof item.text === 'string' && typeof item.done === 'boolean');
+} catch {
+  get('save-status').textContent = '浏览器存储不可读取，当前仍可查看复盘。';
+}
+
+const labels = { before:['当时可知',''], after:['事后公开','post'], unknown:['时点待确认','caution'] };
+const formatTime = time => time?.replace('T',' ').replace('+08:00',' UTC+8') ?? '时间未知';
+function renderTimeline() {
+  for (const mode of ['before','full']) get(mode).setAttribute('aria-pressed', String(mode === view));
+  get('view-hint').textContent = view === 'before' ? '截至交易发生时已知的记录。' : '包含事后公开和时点待确认的记录。';
+  get('warnings').replaceChildren(...record.warnings.map(text => make('p', text)));
+  const nodes = timeline(record, view).map(row => {
+    const details = make('details', undefined, 'evidence');
+    details.id = 'ev-' + row.id;
+    const summary = make('summary');
+    const main = make('span', undefined, 'row-main');
+    const header = make('span', undefined, 'row-top');
+    const [label, tone] = labels[row.period];
+    header.append(make('span', row.kind, 'badge neutral'), make('span', label, 'badge ' + tone));
+    if (row.state === 'conflict') header.append(make('span','数据冲突','badge caution'));
+    header.append(make('span', formatTime(row.time), 'row-time'));
+    main.append(header, make('strong', row.title));
+    summary.append(main);
+    const evidence = make('dl');
+    for (const [name, value] of Object.entries({
+      '证据编号':row.id, '来源':row.source, '公开或记录时间':formatTime(row.known), ...row.fields
+    })) evidence.append(make('dt', name), make('dd', value));
+    details.append(summary, evidence);
+    return details;
+  });
+  get('timeline').replaceChildren(...nodes);
+}
+
+function showEvidence(id) {
+  const details = get('ev-' + id);
+  if (!details) return;
+  document.querySelectorAll('.evidence.opened').forEach(node => node.classList.remove('opened'));
+  details.open = true;
+  details.classList.add('opened');
+  details.querySelector('summary').focus();
+  details.scrollIntoView({ block:'nearest' });
+}
+
+function updateSaved(next, success) {
+  saved = next;
+  try {
+    localStorage.setItem(key, JSON.stringify(saved));
+    get('save-status').textContent = success;
+  } catch {
+    get('save-status').textContent = '浏览器存储不可写，本次修改只在页面打开期间有效。';
+  }
+  get('nav-count').textContent = String(saved.length);
+}
+function renderSaved() {
+  get('nav-count').textContent = String(saved.length);
+  const rows = saved.map(item => {
+    const row = make('div', undefined, 'saved-row');
+    const input = make('input');
+    input.type = 'text';
+    input.maxLength = 180;
+    input.value = item.text;
+    input.setAttribute('aria-label','编辑检查项');
+    function writeText() {
+      const text = input.value.trim();
+      if (!text) { input.value = item.text; return; }
+      updateSaved(saved.map(entry => entry.id === item.id ? { ...entry, text } : entry), '已更新检查项。');
+      item.text = text;
+    }
+    input.addEventListener('change', writeText);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') input.blur(); });
+    const label = make('label');
+    const check = make('input');
+    check.type = 'checkbox';
+    check.checked = item.done;
+    check.addEventListener('change', () => updateSaved(
+      saved.map(entry => entry.id === item.id ? { ...entry, done:check.checked } : entry), '已更新完成状态。'
+    ));
+    label.append(check, document.createTextNode(' 已核对'));
+    row.append(input, label, button('移除', () => {
+      updateSaved(saved.filter(entry => entry.id !== item.id), '已移除检查项。');
+      renderSaved();
+      const sourceButton = Array.from(get('findings').querySelectorAll('.save'))
+        .find(node => node.dataset.finding === item.id);
+      if (sourceButton) sourceButton.textContent = '加入检查清单';
+    }, 'remove'));
+    return row;
+  });
+  get('saved').replaceChildren(...(rows.length ? rows : [make('p','还没有检查项。可从上方复盘发现添加。','empty')]));
+}
+function renderFindings(items) {
+  const nodes = items.map(item => {
+    const article = make('article', undefined, 'finding');
+    const chips = make('div', undefined, 'chips');
+    item.ids.forEach(id => chips.append(button('证据 ' + id, () => showEvidence(id), 'chip')));
+    const save = button('加入检查清单', () => {
+      if (saved.some(entry => entry.id === item.key)) return;
+      updateSaved([...saved, { id:item.key, text:item.checklist, done:false }], '已加入下次决策清单。');
+      renderSaved();
+      save.textContent = '已加入检查清单';
+    }, 'save');
+    save.dataset.finding = item.key;
+    save.textContent = saved.some(entry => entry.id === item.key) ? '已加入检查清单' : '加入检查清单';
+    article.append(make('span', item.category, 'badge neutral'), make('h3', item.title), make('p', item.detail), chips, save);
+    return article;
+  });
+  get('findings').replaceChildren(...(nodes.length ? nodes : [make('p','现有证据不足以产生复盘发现。','empty')]));
+}
+
+function resetReview() {
+  active?.abort();
+  active = null;
+  get('run-ai').disabled = false;
+  get('review-status').textContent = '选择一种方式查看当前视角的复盘。';
+  get('findings').replaceChildren();
+}
+function showRules() {
+  resetReview();
+  get('review-status').textContent = '规则复盘 · 依据当前视角中的证据。';
+  renderFindings(candidates(record, view));
+}
+async function showAI() {
+  resetReview();
+  const options = candidates(record, view);
+  if (!options.length) {
+    get('review-status').textContent = '当前视角没有足够证据供 AI 筛选。';
+    return;
+  }
+  const controller = new AbortController();
+  active = controller;
+  const timer = setTimeout(() => controller.abort(), 60000);
+  get('run-ai').disabled = true;
+  get('review-status').textContent = '正在等待端侧模型，首次运行可能下载模型。';
+  try {
+    const evidence = timeline(record, view).filter(row => !row.state);
+    const input = get('reflection').value.trim();
+    const items = await reviewWithDevice(globalThis.LanguageModel, options, evidence, input, controller.signal);
+    if (active !== controller || controller.signal.aborted) return;
+    get('review-status').textContent = '端侧 AI 已筛选经过校验的复盘发现。';
+    renderFindings(items);
+  } catch (error) {
+    if (active !== controller) return;
+    get('review-status').textContent =
+      (controller.signal.aborted ? '端侧模型运行超时' : (error instanceof Error ? error.message : '端侧模型调用失败')) +
+      '。以下为规则复盘。';
+    renderFindings(options);
+  } finally {
+    clearTimeout(timer);
+    if (active === controller) {
+      active = null;
+      get('run-ai').disabled = false;
+    }
+  }
+}
+for (const mode of ['before','full']) get(mode).addEventListener('click', () => {
+  if (view === mode) return;
+  view = mode;
+  renderTimeline();
+  resetReview();
+});
+get('case').addEventListener('change', event => {
+  record = cases[event.target.value];
+  view = 'before';
+  get('reflection').value = '';
+  renderTimeline();
+  resetReview();
+});
+get('run-rules').addEventListener('click', showRules);
+get('run-ai').addEventListener('click', showAI);
+renderTimeline();
+renderSaved();
+resetReview();

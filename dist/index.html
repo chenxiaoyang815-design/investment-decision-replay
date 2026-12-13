@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="按交易时点还原投资决策，把复盘发现保存到下次决策清单。">
+  <title>决策回看</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top"><div class="wrap top-inner">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true">↺</span>决策回看</a>
+    <a class="top-link" href="#checklist">我的检查清单 <span id="nav-count">0</span></a>
+  </div></header>
+  <main class="wrap">
+    <section class="intro">
+      <div><span class="eyebrow">投资决策复盘</span><h1>回到做决定的那一刻</h1>
+      <p>还原当时的理由和证据，把这次复盘的发现带到下一次决策。</p></div>
+      <label class="select-label" for="case">选择示例案例
+        <select id="case">
+          <option value="normal">板块上涨后跟进买入</option>
+          <option value="missing">行情接口失败与理由缺失</option>
+          <option value="conflict">同一时点行情冲突</option>
+        </select>
+      </label>
+    </section>
+    <section class="summary" aria-label="交易摘要">
+      <div><span class="meta">标的</span><strong>示例证券 A</strong></div>
+      <div><span class="meta">模拟成交</span><strong>买入 100 股 · ¥10.00</strong></div>
+      <div><span class="meta">决策时点 · UTC+8</span><strong>2026.06.08 10:30</strong></div>
+      <span class="badge neutral">构造数据</span>
+    </section>
+    <div id="warnings" class="warnings" role="status"></div>
+    <div class="workspace">
+      <section class="panel" aria-labelledby="timeline-title">
+        <div class="panel-head"><div><h2 id="timeline-title">证据时间线</h2><p class="sub" id="view-hint"></p></div>
+        <div class="segmented" role="group" aria-label="时间线视角">
+          <button id="before" aria-pressed="true">当时视角</button>
+          <button id="full" aria-pressed="false">完整复盘</button>
+        </div></div>
+        <div id="timeline"></div>
+      </section>
+      <section class="panel review" aria-labelledby="review-title">
+        <div class="panel-head"><div><h2 id="review-title">复盘发现</h2><p class="sub">核对证据，再决定哪些经验值得保留。</p></div></div>
+        <label for="reflection">复盘备注 <span class="optional">可选 · 事后记录</span></label>
+        <textarea id="reflection" maxlength="300" rows="2" placeholder="例如：我想核对下单前是否看过公司层面的信息。"></textarea>
+        <div class="actions"><button id="run-ai" class="primary">用端侧 AI 筛选</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
+        <p id="review-status" class="status" role="status"></p>
+        <div id="findings"></div>
+      </section>
+    </div>
+    <section class="panel checklist" id="checklist" aria-labelledby="checklist-title">
+      <div class="panel-head"><div><h2 id="checklist-title">下次决策前</h2><p class="sub">编辑已保存的检查项。清单保存在当前浏览器。</p></div></div>
+      <div id="saved"></div><p id="save-status" class="status" role="status"></p>
+    </section>
+    <footer>示例数据仅用于演示历史决策复盘。</footer>
+  </main>
+</body>
+</html>
