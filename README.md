@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Node.js 22 或以上版本，无需安装依赖或设置环境变量。
+需要 Node.js 22.9 或以上版本，无需安装依赖。未配置供应商密钥时，可运行东方财富行情案例及构造案例。
 
 ```sh
 npm run dev
@@ -15,6 +15,17 @@ npm run test:live
 
 浏览器访问 `http://127.0.0.1:4088`。可选环境变量 `PORT` 默认 4088。真实行情走同源 `GET /api/market`。后续托管需要支持服务端请求，或提供同源等效接口。仅托管 `dist/` 时，构造案例仍可操作，真实行情会提示不可用。
 
+## 配置扶摇和 iFinD
+
+在服务端环境变量或本地被 Git 忽略的 `.env.local` 中分别设置所需凭据，然后重启服务。
+
+| 环境变量 | 内容 |
+| --- | --- |
+| `FUYAO_API_KEY` | 扶摇 API Key 管理页签发的值。服务端通过 `X-api-key` 发送。 |
+| `IFIND_MCP_AUTHORIZATION` | iFinD 官网为资讯 MCP 生成的 `Authorization` 头的完整值。程序原样发送该值。 |
+
+运行 `npm run test:providers` 逐路检查账号权限、日线、日历及可回查公告数量。指令只报告来源、状态和记录数。未配置的供应商会显示为未配置。带凭据的生产响应尚待联测，尤其是 iFinD 公告工具的实际返回结构和案例日期覆盖。
+
 ## 产品流程
 
 1. 默认进入贵州茅台 2025 年清明节后案例。工作台首先显示模拟下单前已有的记录。
@@ -24,7 +35,7 @@ npm run test:live
 
 ## 数据与边界
 
-- 真实案例使用东方财富历史行情接口、贵州茅台 `600519.SH` 不复权日线和上交所清明节休市公告。成交和理由为模拟记录。另有全部字段均为构造数据的演示案例。
+- 真实案例优先使用扶摇的贵州茅台 `600519.SH` 不复权日线、上证综指日线和交易日历，公告由 iFinD 的 `search_notice` 补充。缺少扶摇凭据或接口不可用时可使用东方财富个股日线，来源与故障明确展示。主源字段异常或行情冲突时暂停个股价格归因。上交所清明休市公告仍是案例固定证据，成交与理由为模拟记录。
 - 行情端点固定证券和日期，不接收用户参数。服务端校验证券与字段，只缓存完整结果 5 分钟，失败时不使用过期响应。行情保留原始字段、接口地址和拉取时间。
 - 日线按该交易日的 15:00 收盘边界切分，数据商实际入库时间未知。只给出公告发布日期时，真实案例采用当日末作为可知时间上界。构造案例中与成交同日且缺少具体时间的事件留待确认。
 - 以公开可知时间和交易时点比较。缺少带时区的具体时间就标为待确认。冲突数据可见，但不进入可用归因。
@@ -32,6 +43,6 @@ npm run test:live
 - 备注仅供端侧模型筛选，属于事后回忆。当前行情窗口固定，尚无任意标的、交易导入、实时行情或账户同步。
 - 结果用于还原事实、讨论可能解释和记录需要再核实的问题。模型无行情预测、收益承诺和交易建议生成入口。
 
-数据来源为 [东方财富行情页面](https://quote.eastmoney.com/sh600519.html) 和 [上交所休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20250327_10776462.shtml)。字段参考 [AKShare 东方财富个股历史行情](https://akshare.akfamily.xyz/data/stock/stock.html#id22)。东方财富网页行情接口无稳定性承诺，公开托管前需确认数据使用许可。[扶摇快速开始](https://fuyao.aicubes.cn/docs/quickstart/) 要求服务端 API Key，本次无凭据时实测返回业务码 2003。iFinD 本轮未接入。端侧 AI 参考 [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api)。
+数据说明参考 [东方财富行情页面](https://quote.eastmoney.com/sh600519.html)、[上交所休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20250327_10776462.shtml)、[扶摇快速开始](https://fuyao.aicubes.cn/docs/quickstart/) 和 [iFinD MCP 配置指南](https://mcp.51ifind.com/#/docs/guide-prepare)。公开托管前需确认账号的数据展示权益。市场宽度、历史分钟行情与服务端生成式 AI 仍未接入。端侧 AI 参考 [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api)。
 
 参见 [AI 使用与验证记录](AI-USE.md) 和 [测试说明](TESTING.md)。

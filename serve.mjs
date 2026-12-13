@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { fetchMarket, MarketError } from './market.mjs';
+import { loadCaseData } from './providers.mjs';
 
 const files = {
   '/': ['index.html', 'text/html'],
@@ -16,17 +16,18 @@ async function serveMarket(response) {
   const headers = { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' };
   try {
     if (!marketCache || Date.now() >= marketCache.expires) {
-      marketPending ??= fetchMarket().then(data => {
-        if (!data.missing.length) marketCache = { data, expires:Date.now() + 300_000 };
+      marketPending ??= loadCaseData().then(data => {
+        if (data.market && !data.market.missing.length && !data.index?.missing.length &&
+            Object.values(data.statuses).every(status => status.state !== 'failed')) {
+          marketCache = { data, expires:Date.now() + 300_000 };
+        }
         return data;
       }).finally(() => { marketPending = null; });
       return response.writeHead(200,headers).end(JSON.stringify(await marketPending));
     }
     response.writeHead(200,headers).end(JSON.stringify(marketCache.data));
-  } catch (error) {
-    const { code, message } = error instanceof MarketError ? error :
-      { code:'internal', message:'行情服务暂时不可用。' };
-    response.writeHead(502,headers).end(JSON.stringify({ code, message }));
+  } catch {
+    response.writeHead(502,headers).end(JSON.stringify({ code:'internal', message:'复盘数据服务暂时不可用。' }));
   }
 }
 

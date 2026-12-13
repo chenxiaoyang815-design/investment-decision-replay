@@ -1,4 +1,4 @@
-import { cases, liveCase, withLiveMarket, timeline, candidates, reviewWithDevice } from './core.js';
+import { cases, liveCase, withCaseData, timeline, candidates, reviewWithDevice } from './core.js';
 
 const get = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -164,17 +164,19 @@ async function loadMarket() {
   resetReview();
   renderTimeline();
   get('reload-market').disabled = true;
-  get('market-status').textContent = '正在读取东方财富历史日线…';
-  const timer = setTimeout(() => controller.abort(),12000);
+  get('market-status').textContent = '正在读取历史行情与公告…';
+  const timer = setTimeout(() => controller.abort(),22000);
   try {
     const response = await fetch('./api/market', { signal:controller.signal, cache:'no-store' });
-    const market = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(market?.message ?? '行情服务无响应。');
-    if (!market || !Array.isArray(market.bars) || !Array.isArray(market.missing)) throw new Error('行情服务返回格式异常。');
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.message ?? '行情服务无响应。');
+    if (!data?.statuses || !Array.isArray(data.notices)) throw new Error('复盘数据服务返回格式异常。');
     if (marketRequest !== controller) return;
-    record = withLiveMarket(market);
-    get('market-status').textContent = market.missing.length ?
-      '行情不完整，缺失记录已在对应时间段标记。' : '东方财富历史日线已加载 · 不复权';
+    record = withCaseData(data);
+    const marketLabel = data.market ? data.market.source + (data.market.missing.length ? '（部分缺失）' : ' · 不复权') : '个股行情未就绪';
+    const badge = {ok:'已读取',partial:'部分缺失',failed:'读取失败',unconfigured:'未配置'};
+    get('market-status').textContent = [marketLabel, '扶摇 ' + badge[data.statuses.fuyaoStock.state],
+      'iFinD 公告 ' + badge[data.statuses.ifind.state]].join(' ｜ ');
   } catch (error) {
     if (marketRequest !== controller) return;
     get('market-status').textContent = controller.signal.aborted ? '行情请求超时。' : error.message;

@@ -49,8 +49,11 @@ export function withLiveMarket(market) {
       fields:{
         '标的':market.code, '开盘/收盘':bar.open.toFixed(2) + ' / ' + bar.close.toFixed(2) + ' CNY/股',
         '最高/最低':bar.high.toFixed(2) + ' / ' + bar.low.toFixed(2) + ' CNY/股',
-        '成交量':bar.volume + ' 手', '成交额':bar.turnover.toFixed(2) + ' CNY',
+        '成交量':bar.volume == null ? '缺失' : (market.volumeUnit === '股' ? bar.volume : bar.volume * 100) + ' 股',
+        '成交额':bar.turnover == null ? '缺失' : bar.turnover.toFixed(2) + ' CNY',
+        '原始成交量单位':market.volumeUnit ?? '手',
         '原始字段':bar.raw, '接口获取时间':market.fetchedAt,
+        ...(market.requestId ? { '请求编号':market.requestId } : {}),
         '时点口径':'不复权日线。日线按交易所 15:00 收盘边界归类，数据商实际入库时间未知。'
       },
       close:bar.close
@@ -64,8 +67,41 @@ export function withLiveMarket(market) {
   return { ...liveCase, rows:[...liveCase.rows,...rows] };
 }
 
+export function withCaseData(data) {
+  const record = data.market ? withLiveMarket(data.market) : liveCase;
+  const warnings = [];
+  const labels = { fuyaoStock:'扶摇个股', fuyaoIndex:'扶摇指数', fuyaoCalendar:'扶摇交易日历',
+    ifind:'iFinD 公告', eastmoney:'东方财富个股' };
+  for (const [name,status] of Object.entries(data.statuses)) {
+    if (status.state === 'failed' && labels[name]) warnings.push(labels[name] + ' · ' + status.message);
+  }
+  if (!data.market) warnings.push('未能验证个股行情，价格变动归因已暂停。');
+  if (data.index?.missing.length) warnings.push('上证综指日线缺失，缺失日期为 ' + data.index.missing.join('、') + '。');
+  if (data.statuses.ifind?.state === 'ok' && !data.notices.length) warnings.push('该案例区间没有返回可展示的 iFinD 公告。');
+  const rows = [...record.rows];
+  if (data.calendar) rows.push({ id:'FC1',kind:'交易日历',title:'扶摇交易日历核对了休市断档',
+    time:'2025-04-03 至 2025-04-08',known:null,source:'扶摇交易日历',
+    sourceUrl:'https://fuyao.aicubes.cn/docs/api-reference/calendar/',
+    fields:{'交易日':data.calendar.join('、'),'时点口径':'复盘时用于核对日期，原始公开时点未提供。'} });
+  for (const [slot,bar] of (data.index?.bars ?? []).entries()) {
+    const closeAt = bar.date + 'T15:00:00+08:00';
+    rows.push({ id:'I' + (slot + 1),kind:'指数',title:bar.date.slice(5) + ' 上证综指收盘 ' + bar.close.toFixed(2) + ' 点',
+      time:closeAt,known:closeAt,source:'扶摇指数历史行情',sourceUrl:data.index.sourceUrl,
+      date:bar.date,close:bar.close,fields:{'标的':data.index.code,'原始字段':bar.raw,
+        '请求编号':data.index.requestId ?? '未提供','接口获取时间':data.index.fetchedAt,
+        '时点口径':'指数日线收盘值，单位为点。按 15:00 收盘归类，数据商实际入库时间未知。'} });
+  }
+  for (const [slot,notice] of data.notices.entries()) {
+    rows.push({ id:'F' + (slot + 1),kind:'事件',title:notice.title,time:notice.day,
+      known:notice.known,source:'iFinD 公告检索',sourceUrl:notice.url,
+      fields:{'原始公开字段':notice.published,'时间精度':notice.precision,
+        '口径':'仅日期时，早于交易日取当日末，晚于交易日取当日初；同日缺少具体时间则待核实。'} });
+  }
+  return { ...record, rows, warnings };
+}
+
 export function classify(row, cutoff) {
-  const precise = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
+  const precise = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
   if (![row.known, cutoff].every(value => typeof value === 'string' && precise.test(value))) return 'unknown';
   const known = Date.parse(row.known);
   const at = Date.parse(cutoff);
@@ -94,7 +130,7 @@ const templates = {
   recollect: { category:'不确定因素', title:'当时的理由没有留档', detail:'现有材料能确认模拟交易记录。缺少同时期理由时，无法判断下单时采用过哪些证据。', ids:['T1'],
     checklist:'在决策时留档理由、依据来源和判断失效条件。' },
   liveHypothesis: { category:'行为偏差待核实', title:'节后开市本身不能验证情绪回暖',
-    detail:'公开公告确认交易日安排，模拟笔记记录了情绪回暖假设。案例没有盘中市场宽度或行业数据来验证这个假设。',
+    detail:'公开公告确认交易日安排，模拟笔记记录了情绪回暖假设。现有日线与公告不足以验证交易时点的市场宽度或行业表现。',
     ids:['S1','L1'], checklist:'记录情绪类判断时，补充观察时点、市场宽度和可推翻判断的指标。' },
 };
 
@@ -110,7 +146,21 @@ export function candidates(record, view) {
         detail:'用 4 月 7 日收盘 ¥' + close.toFixed(2) + ' 与 4 月 3 日收盘 ¥' + prior.toFixed(2) +
           ' 计算不复权收盘价变动。该结果在盘中决策后才可完整观察。',
         ids:['K1','K2'], checklist:'复盘跨假期交易时，明确前收盘基准、复权口径和行情可知时点。' });
+      const indexBefore = [...available.values()].find(row => row.kind === '指数' && row.date === '2025-04-03');
+      const indexAfter = [...available.values()].find(row => row.kind === '指数' && row.date === '2025-04-07');
+      if (indexBefore && indexAfter && available.get('K1').source === '扶摇历史行情') {
+        const benchmark = (indexAfter.close / indexBefore.close - 1) * 100;
+        const difference = (close / prior - 1) * 100 - benchmark;
+        result.push({ key:'liveBenchmark', category:'行情事实',title:'个股与上证综指的同期对照',
+          detail:'两者相对节前收盘分别变动 ' + change + '% 和 ' + benchmark.toFixed(2) +
+            '%。个股减指数的差为 ' + difference.toFixed(2) + ' 个百分点，仅用于结果对照。',
+          ids:['K1','K2',indexBefore.id,indexAfter.id],checklist:'比较个股与大盘时，用同一交易区间并记录基准。' });
+      }
     }
+    const notices = [...available.values()].filter(row => /^F\d+$/.test(row.id));
+    if (notices.length) result.push({key:'liveDisclosures',category:'不确定因素',title:'核对公告能否解释当时的判断',
+      detail:'公告须按公开时点归类。即使与价格变动相邻，也需要其他证据判断其影响。',
+      ids:notices.map(row => row.id),checklist:'记录公告原文链接、公开时间和可独立核对的影响证据。'});
     return result;
   }
   const keys = record.id === 'missing' ? ['recollect','announcement','date'] : ['market','rationale','announcement','outcome','date'];

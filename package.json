@@ -2,5 +2,10 @@
   "name": "investment-decision-replay",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "node serve.mjs", "test": "node --test test/*.test.js", "test:live": "node test-live.mjs" }
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env.local serve.mjs",
+    "test": "node --test test/*.test.js",
+    "test:live": "node test-live.mjs",
+    "test:providers": "node --env-file-if-exists=.env.local test-providers.mjs"
+  }
 }
