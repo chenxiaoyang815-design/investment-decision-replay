@@ -2,7 +2,11 @@ import { loadCaseData } from './providers.mjs';
 
 const fuyao = Boolean(process.env.FUYAO_API_KEY?.trim());
 const ifind = Boolean(process.env.IFIND_MCP_AUTHORIZATION?.trim());
-if (!fuyao && !ifind) {
+const requireIfind = process.argv.includes('--require-ifind');
+if (requireIfind && !ifind) {
+  console.error('缺少 IFIND_MCP_AUTHORIZATION，iFinD 真实授权测试尚未运行。');
+  process.exitCode = 2;
+} else if (!fuyao && !ifind) {
   console.error('缺少服务端凭据。请在本地设置 FUYAO_API_KEY 或 IFIND_MCP_AUTHORIZATION。');
   process.exitCode = 2;
 } else {

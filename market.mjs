@@ -47,7 +47,7 @@ export function normalizeMarket(payload, isIndex = false) {
   };
 }
 
-export async function fetchMarket(fetcher = fetch, isIndex = false) {
+export async function fetchMarket(fetcher = fetch, isIndex = false, {includeRaw = false} = {}) {
   let response;
   let payload;
   try {
@@ -64,5 +64,5 @@ export async function fetchMarket(fetcher = fetch, isIndex = false) {
     if (error instanceof SyntaxError) throw new MarketError('invalid','行情接口未返回有效 JSON。');
     throw new MarketError('network','行情接口网络连接失败。');
   }
-  return { ...normalizeMarket(payload,isIndex), fetchedAt:new Date().toISOString() };
+  return { ...normalizeMarket(payload,isIndex), fetchedAt:new Date().toISOString(), ...(includeRaw ? {rawData:payload.data} : {}) };
 }

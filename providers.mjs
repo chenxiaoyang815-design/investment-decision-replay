@@ -19,16 +19,49 @@ function dayFromMs(ms) {
   return Number.isSafeInteger(ms) && ms >= 0 && ms <= 8640000000000000 ? cnDate.format(ms) : null;
 }
 
-async function requestFuyao({ path,query }, key, fetcher, signal) {
+async function readResponseJson(response,maxBytes) {
+  if (!maxBytes) return response.json();
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel();
+    throw new MarketError('too_large','扶摇响应超过工作台限制，请缩小查询范围。');
+  }
+  if (!response.body) throw new MarketError('invalid','扶摇返回了空响应。');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new MarketError('too_large','扶摇响应超过工作台限制，请缩小查询范围。');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export async function requestFuyao({ path,query,expectsItems = true,maxBytes }, key, fetcher, signal) {
   const url = new URL(path,'https://fuyao.aicubes.cn');
   url.search = new URLSearchParams(query).toString();
   const response = await fetcher(url,{ headers:{ Accept:'application/json','X-api-key':key },
     signal,redirect:'error' });
+  if (response.status === 429) throw new MarketError('rate_limit','扶摇请求过于频繁，请稍后再试。');
   if (!response.ok) throw new MarketError([401,403].includes(response.status) ? 'auth' : 'http','扶摇返回 HTTP ' + response.status + '。');
-  const payload = await response.json();
-  if ([2001,2003].includes(payload?.code)) throw new MarketError('auth','扶摇凭据无效或该接口未授权。');
+  const payload = await readResponseJson(response,maxBytes);
+  if ([1001,1002,1003,1004].includes(payload?.code)) throw new MarketError('input','扶摇拒绝了查询参数（业务码 '+payload.code+'），请核对接口文档。');
+  if ([2001,2002,2003,2004].includes(payload?.code)) {
+    const messages = {
+      2001:'扶摇 API Key 缺失或无效。',
+      2002:'扶摇未通过下载凭据校验。',
+      2003:'当前扶摇 API Key 未获此接口权限。',
+      2004:'扶摇未通过下载凭据校验。'
+    };
+    const error = new MarketError('auth',messages[payload.code]);
+    error.providerCode = payload.code;
+    throw error;
+  }
+  if (payload?.code === 3001) throw new MarketError('not_found','扶摇未找到符合条件或可对外提供的记录。');
+  if ([3002,4040].includes(payload?.code)) throw new MarketError('not_ready','扶摇暂无可用记录。');
+  if (payload?.code === 3004) throw new MarketError('unsupported','扶摇该接口不支持所选标的类型。');
+  if (payload?.code === 4001) throw new MarketError('rate_limit','扶摇请求过于频繁，请稍后再试。');
   if (payload?.code !== 0) throw new MarketError('upstream_error','扶摇返回业务错误。');
-  if (!Array.isArray(payload.data?.item)) throw new MarketError('invalid','扶摇返回字段与文档不一致。');
+  if (expectsItems && !Array.isArray(payload.data?.item)) throw new MarketError('invalid','扶摇返回字段与文档不一致。');
   return { data:payload.data, sourceUrl:url.href, requestId:typeof payload.request_id === 'string' ? payload.request_id : null };
 }
 
@@ -102,7 +135,7 @@ async function rpcBody(response,id,notification) {
   throw new MarketError('invalid','iFinD 事件流中没有对应的响应。');
 }
 
-export async function callIfindNotice(authorization, fetcher = fetch) {
+export async function callIfindNotice(authorization, fetcher = fetch, fuyaoKey) {
   const signal = AbortSignal.timeout(10000);
   const headers = { 'Content-Type':'application/json', Accept:'application/json, text/event-stream', Authorization:authorization };
   let id = 0;
@@ -137,7 +170,11 @@ export async function callIfindNotice(authorization, fetcher = fetch) {
         time_start:startDay,time_end:endDay,size:5
       }});
       if (response.isError) throw new MarketError('upstream_error','iFinD 公告工具执行失败。');
-      return normalizeNotices(response);
+      const records = readNoticeRecords(response);
+      const matched = normalizeNotices(response,[],true);
+      if (!fuyaoKey || matched.length || !records.length) return normalizeNotices(response);
+      const references = await findFuyaoNoticeReferences(fuyaoKey,fetcher);
+      return normalizeNotices(response,references);
     }
     cursor = result.nextCursor;
     if (!cursor) break;
@@ -159,42 +196,98 @@ function parseNoticeDate(raw) {
   return localDay >= startDay && localDay <= endDay ? {day:localDay,known:new Date(ms).toISOString(),precision:'公开时间'} : null;
 }
 
-export function normalizeNotices(result) {
+function readNoticeRecords(result) {
   const records = [];
   let recognized = false;
   function walk(node, depth = 0) {
-    if (depth > 7 || !node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { recognized = true; node.slice(0,25).forEach(value => walk(value,depth + 1)); return; }
+    if (depth > 7) return;
+    if (typeof node === 'string' && /^[\[{]/.test(node.trimStart()) && node.length < 1_000_000) {
+      let decoded;
+      try { decoded = JSON.parse(node); } catch { return; }
+      walk(decoded,depth+1);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { recognized = true; node.slice(0,25).forEach(value => walk(value,depth+1)); return; }
+    if (Number.isInteger(node.code) && Object.hasOwn(node,'msg') && node.code !== 1 && node.code !== 0) {
+      throw new MarketError('upstream_error','iFinD 公告工具返回业务失败。');
+    }
     const title = node.title ?? node.notice_title ?? node.noticeTitle ?? node['公告标题'] ?? node['标题'];
     const url = node.url ?? node.link ?? node.notice_url ?? node.noticeUrl ?? node['原文链接'];
-    const published = node.publish_time ?? node.publishTime ?? node.publish_date ?? node.publishDate ?? node['发布时间'] ?? node['公告日期'];
+    const published = node.publish_time ?? node.publishTime ?? node.publish_date ?? node.publishDate ??
+      node['发布时间'] ?? node['公告日期'] ?? node['日期'];
     if (title || url || published) { recognized = true; records.push({title,url,published}); }
     for (const [key,value] of Object.entries(node)) {
-      if (/^(?:data|result|answer|items|list|rows|records|notices|results|sub_answer_\d+)$/.test(key)) walk(value,depth + 1);
+      if (/^(?:data|result|answer|items|list|rows|records|notices|results|sub_answer_\d+)$/.test(key)) walk(value,depth+1);
     }
   }
   walk(result.structuredContent);
-  for (const item of result.content ?? []) {
-    if (item.type !== 'text') continue;
-    try { walk(JSON.parse(item.text)); } catch { /* A prose summary is not a citable record. */ }
-  }
+  for (const item of result.content ?? []) if (item.type === 'text') walk(item.text);
   if (!recognized) throw new MarketError('unverified','iFinD 未返回可解析的公告记录，本次未纳入复盘。');
+  return records;
+}
+
+function companyNoticeTitle(title) {
+  return title.normalize('NFKC').replace(/\s/g,'');
+}
+
+function noticeUrl(raw,fuyao) {
+  try {
+    const link = new URL(raw);
+    if (link.username || link.password || link.port) return null;
+    const host = link.hostname;
+    if (fuyao) {
+      if (host !== 'news.10jqka.com.cn' || !/^\/field\/sn\/\d{8}\/\d+\.shtml$/.test(link.pathname)) return null;
+      if (link.protocol === 'http:') link.protocol = 'https:';
+    } else if (!/(^|\.)(?:sse\.com\.cn|cninfo\.com\.cn|moutaichina\.com)$/.test(host)) return null;
+    return link.protocol === 'https:' ? link.href : null;
+  } catch { return null; }
+}
+
+async function findFuyaoNoticeReferences(key,fetcher) {
+  const references = [];
+  const seen = new Set(['0']);
+  const signal = AbortSignal.timeout(10000);
+  let ctime = '0';
+  for (let page = 0; page < 5; page++) {
+    const {data} = await requestFuyao({path:'/api/news/notice/list',
+      query:{thscode:stock,limit:100,ctime,classify:'all'},expectsItems:false},key,fetcher,signal);
+    if (!Array.isArray(data?.items)) throw new MarketError('invalid','扶摇公告列表格式异常，无法核对 iFinD 原文。');
+    for (const item of data.items) {
+      if (typeof item?.title !== 'string' || item.date < startDay || item.date > endDay) continue;
+      const url = noticeUrl(item.pc_url,true);
+      if (url) references.push({title:item.title,date:item.date,url});
+    }
+    if (!data.items.length || data.items.at(-1)?.date < startDay ||
+        typeof data.next_ctime !== 'string' || seen.has(data.next_ctime)) break;
+    ctime = data.next_ctime;
+    seen.add(ctime);
+  }
+  return references;
+}
+
+export function normalizeNotices(result,references = [],allowUnverified = false) {
+  const records = readNoticeRecords(result);
   const unique = new Map();
   for (const record of records) {
     const time = parseNoticeDate(record.published);
     if (!time || typeof record.title !== 'string' || !record.title.trim() ||
         !/贵州茅台|600519/.test(record.title)) continue;
-    let link;
-    try { link = new URL(record.url); } catch { continue; }
-    if (link.protocol !== 'https:' || link.username || link.password ||
-        !/(^|\.)(?:sse\.com\.cn|cninfo\.com\.cn|moutaichina\.com)$/.test(link.hostname)) continue;
-    const key = link.href;
-    if (unique.has(key) && unique.get(key).published !== record.published) {
+    const direct = noticeUrl(record.url,false);
+    const matched = new Set(references.filter(reference=>reference.date === time.day &&
+      companyNoticeTitle(reference.title) === companyNoticeTitle(record.title))
+      .map(reference=>noticeUrl(reference.url,true)).filter(Boolean));
+    const url = direct ?? (matched.size === 1 ? [...matched][0] : null);
+    if (!url) continue;
+    if (unique.has(url) && unique.get(url).published !== record.published) {
       throw new MarketError('conflict','iFinD 同一公告返回冲突的公开时点。');
     }
-    unique.set(key,{ title:record.title.trim().slice(0,180),url:key,published:record.published,...time });
+    unique.set(url,{title:record.title.trim().slice(0,180),url,published:record.published,...time,
+      ...(direct ? {} : {source:'iFinD 公告检索 · 扶摇公告链接'})});
   }
-  if (records.length && !unique.size) throw new MarketError('unverified','iFinD 公告缺少可核验的标的、公开日期或原文链接。');
+  if (records.length && !unique.size && !allowUnverified) {
+    throw new MarketError('unverified','iFinD 公告未能核对标的、公开日期和可回查链接。');
+  }
   return [...unique.values()].slice(0,5);
 }
 
@@ -216,7 +309,7 @@ export async function loadCaseData(env = process.env, fetcher = fetch) {
     key ? run(history(stock)).then(result => normalizeFuyaoHistory(result,stock)) : null,
     key ? run(history(index,true)).then(result => normalizeFuyaoHistory(result,index)) : null,
     key ? run(calendar).then(normalizeCalendar) : null,
-    authorization ? callIfindNotice(authorization,fetcher) : null
+    authorization ? callIfindNotice(authorization,fetcher,key) : null
   ]);
   const statuses = {
     fuyaoStock:key ? providerStatus(stockResult,'扶摇个股行情') : offline,

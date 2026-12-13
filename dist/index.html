@@ -5,15 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="按交易时点还原投资决策，把复盘发现保存到下次决策清单。">
   <title>决策回看</title>
-  <link rel="stylesheet" href="./style.css?v=3">
-  <script type="module" src="./app.js?v=3"></script>
+  <link rel="stylesheet" href="./style.css?v=12">
+  <script type="module" src="./app.js?v=14"></script>
 </head>
 <body>
   <header class="top"><div class="wrap top-inner">
     <a class="brand" href="./"><span class="mark" aria-hidden="true">↺</span>决策回看</a>
-    <a class="top-link" href="#checklist">我的检查清单 <span id="nav-count">0</span></a>
+    <nav class="top-nav" aria-label="工作台">
+      <a class="top-link" href="#review" data-workspace="review" aria-current="page">历史复盘</a>
+      <a class="top-link" href="#data" data-workspace="data">扶摇数据</a>
+      <a class="top-link" href="#checklist" data-workspace="checklist">检查清单 <span id="nav-count">0</span></a>
+    </nav>
   </div></header>
   <main class="wrap">
+    <div id="review-pane">
     <section class="intro">
       <div><span class="eyebrow">投资决策复盘</span><h1>回到做决定的那一刻</h1>
       <p>还原当时的理由和证据，把这次复盘的发现带到下一次决策。</p></div>
@@ -33,7 +38,7 @@
       <span class="badge neutral" id="data-label"></span>
     </section>
     <div id="market-strip" class="market-strip" hidden>
-      <span id="market-status" role="status"></span>
+      <div id="market-status" class="source-status" role="status"></div>
       <button id="reload-market" type="button" class="secondary">重新读取行情</button>
     </div>
     <div id="warnings" class="warnings" role="status"></div>
@@ -48,17 +53,87 @@
       </section>
       <section class="panel review" aria-labelledby="review-title">
         <div class="panel-head"><div><h2 id="review-title">复盘发现</h2><p class="sub">核对证据，再决定哪些经验值得保留。</p></div></div>
-        <label for="focus">模拟复盘焦点</label>
+        <label for="focus">复盘焦点</label>
         <select id="focus" class="focus-select">
           <option value="breadth">节后情绪回暖的证据</option>
           <option value="disclosure">下单时公告是否可知</option>
           <option value="process">是否提前记录反例</option>
+          <option value="custom">自定义焦点</option>
         </select>
+        <div id="custom-focus-field" hidden>
+          <label for="custom-focus">想复盘的问题</label>
+          <input id="custom-focus" type="text" maxlength="160" aria-describedby="custom-focus-help"
+            placeholder="例如：哪些证据能检验我当时的判断？" autocomplete="off">
+          <p class="sub" id="custom-focus-help">最多 160 字。点击生成后，此问题会发送给 OpenAI。请勿填写个人信息。</p>
+        </div>
         <p class="sub" id="ai-scope">AI 使用模拟理由、公开交易所信息和当前视角的行情摘要。</p>
         <div class="actions"><button id="run-ai" class="primary">生成 AI 复盘</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
         <p id="review-status" class="status" role="status"></p>
         <div id="findings"></div>
       </section>
+    </div>
+    </div>
+    <div id="data-pane" hidden>
+      <section class="intro data-intro">
+        <div>
+          <span class="eyebrow">扶摇金融数据</span><h1>数据工作台</h1>
+          <p>按资产查行情、财务和资讯，或核对接口的参数与接入状态。</p>
+        </div>
+        <div class="segmented" role="group" aria-label="数据工作台视图">
+          <a href="#data" id="query-tab" aria-current="page">数据查询</a><a href="#directory" id="directory-tab">接口目录</a>
+        </div>
+      </section>
+    <section id="data-explorer" class="panel" aria-labelledby="data-title">
+      <div class="panel-head">
+        <div><h2 id="data-title">查询数据</h2><p class="sub">选择数据类别可直接查示例，也可先搜索并选定标的。</p></div>
+        <span class="badge neutral" id="query-count" hidden></span>
+      </div>
+      <form id="ticker-form" class="ticker-form">
+        <div><label for="ticker-query">标的名称或代码</label><input id="ticker-query" maxlength="48" placeholder="例如 贵州茅台、510300 或 沪铜" autocomplete="off"></div>
+        <div><label for="ticker-asset">资产类型</label><select id="ticker-asset"><option value="">全部类型</option></select></div>
+        <button id="ticker-search" class="secondary" type="submit">搜索标的</button>
+        <button id="ticker-browse" class="secondary" type="button">浏览代码表</button>
+      </form>
+      <p id="ticker-status" class="sub" role="status"></p>
+      <div id="ticker-results" class="explorer-results"></div>
+      <div id="ticker-pager" class="actions" hidden><button id="ticker-prev" type="button" class="secondary">上一页</button><button id="ticker-next" type="button" class="secondary">下一页</button></div>
+      <div class="data-query-area">
+        <div class="group-switch" id="query-groups" role="group" aria-label="数据分组"></div>
+        <div class="explorer-controls">
+        <label for="data-type">查询项目</label>
+        <select id="data-type"><option value="stock">A 股日线</option></select>
+        <button id="load-data" type="button" class="secondary">读取数据</button>
+        <button id="reset-ticker" type="button" class="secondary" hidden>返回示例行情</button>
+      </div>
+      <p id="active-ticker" class="sub"></p>
+      <form id="operation-form" class="operation-form" hidden>
+        <div class="operation-heading"><h3>查询参数</h3><a id="operation-doc" target="_blank" rel="noopener noreferrer">接口文档</a></div>
+        <p id="operation-hint" class="sub"></p>
+        <div id="operation-inputs" class="operation-inputs"></div>
+        <button id="operation-example" type="button" class="secondary" hidden>填入当前可用样例</button>
+        <button id="operation-refresh" type="button" class="secondary" hidden>读取最新快讯游标</button>
+      </form>
+      </div>
+      <p class="sub" id="data-status" role="status">选择类别后点击「读取数据」。</p>
+      <div class="sub" id="data-source"></div>
+      <div id="data-results" class="explorer-results"></div>
+      <div id="data-detail" aria-live="polite"></div>
+    </section>
+    <section id="directory-pane" class="panel" aria-labelledby="directory-title" hidden>
+      <div class="panel-head">
+        <div><h2 id="directory-title">扶摇接口目录</h2><p class="sub" id="directory-summary"></p></div>
+        <a class="inline-link" href="./fuyao-inventory.json" download="FUYAO-API-inventory.json">下载审计清单</a>
+      </div>
+      <div class="directory-controls">
+        <div><label for="directory-search">检索接口</label><input id="directory-search" placeholder="输入名称、路径、参数或工具名"></div>
+        <div><label for="directory-status">接入状态</label>
+          <select id="directory-status"><option value="">全部状态</option><option value="已接入">已接入</option><option value="客户端专属">客户端专属</option></select>
+        </div>
+      </div>
+      <div class="group-switch" id="directory-groups" role="group" aria-label="接口分组"></div>
+      <p id="directory-count" class="sub" role="status">正在读取接口目录…</p>
+      <div id="directory-results"></div>
+    </section>
     </div>
     <section class="panel checklist" id="checklist" aria-labelledby="checklist-title">
       <div class="panel-head"><div><h2 id="checklist-title">下次决策前</h2><p class="sub">编辑已保存的检查项。清单保存在当前浏览器。</p></div></div>

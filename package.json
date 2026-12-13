@@ -6,7 +6,12 @@
     "dev": "node --env-file-if-exists=.env.local serve.mjs",
     "test": "node --test test/*.test.js",
     "test:live": "node test-live.mjs",
+    "test:data": "node --env-file-if-exists=.env.local test-data.mjs",
     "test:providers": "node --env-file-if-exists=.env.local test-providers.mjs",
     "test:model": "node --env-file-if-exists=.env.local test-model.mjs"
+  },
+  "dependencies": {
+    "hyparquet": "1.35.1",
+    "hyparquet-compressors": "1.1.5"
   }
 }

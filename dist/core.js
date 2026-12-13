@@ -76,6 +76,7 @@ export function withCaseData(data) {
     if (status.state === 'failed' && labels[name]) warnings.push(labels[name] + ' · ' + status.message);
   }
   if (!data.market) warnings.push('未能验证个股行情，价格变动归因已暂停。');
+  if (data.market?.missing.length) warnings.push('个股日线缺失，缺失日期为 ' + data.market.missing.join('、') + '。');
   if (data.index?.missing.length) warnings.push('上证综指日线缺失，缺失日期为 ' + data.index.missing.join('、') + '。');
   if (data.statuses.ifind?.state === 'ok' && !data.notices.length) warnings.push('该案例区间没有返回可展示的 iFinD 公告。');
   const rows = [...record.rows];
@@ -94,7 +95,7 @@ export function withCaseData(data) {
   }
   for (const [slot,notice] of data.notices.entries()) {
     rows.push({ id:'F' + (slot + 1),kind:'事件',title:notice.title,time:notice.day,
-      known:notice.known,source:'iFinD 公告检索',sourceUrl:notice.url,
+      known:notice.known,source:notice.source ?? 'iFinD 公告检索',sourceUrl:notice.url,
       fields:{'原始公开字段':notice.published,'时间精度':notice.precision,
         '口径':'仅日期时，早于交易日取当日末，晚于交易日取当日初；同日缺少具体时间则待核实。'} });
   }
@@ -131,7 +132,7 @@ const templates = {
   recollect: { category:'不确定因素', title:'当时的理由没有留档', detail:'现有材料能确认模拟交易记录。缺少同时期理由时，无法判断下单时采用过哪些证据。', ids:['T1'],
     checklist:'在决策时留档理由、依据来源和判断失效条件。' },
   liveHypothesis: { category:'行为偏差待核实', title:'节后开市本身不能验证情绪回暖',
-    detail:'公开公告确认交易日安排，模拟笔记记录了情绪回暖假设。现有日线与公告不足以验证交易时点的市场宽度或行业表现。',
+    detail:'公开公告确认交易日安排，模拟笔记记录了情绪回暖假设。核实下单时的市场宽度或行业表现，需要同一时点的盘中证据。',
     ids:['S1','L1'], checklist:'记录情绪类判断时，补充观察时点、市场宽度和可推翻判断的指标。' },
 };
 

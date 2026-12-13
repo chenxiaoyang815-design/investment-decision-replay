@@ -89,3 +89,25 @@ test('iFinD 公告须有标的、可信来源和公开时间',() => {
   assert.throws(() => normalizeNotices({content:[{type:'text',text:'公告称股价上涨'}]}),{code:'unverified'});
   assert.throws(() => normalizeNotices({structuredContent:{items:[item,{...item,publish_time:'2025-04-07'}]}}),{code:'conflict'});
 });
+
+test('iFinD 双层 JSON 公告按标题和日期核对扶摇链接，模糊或非官方链接不入链',()=>{
+  const title = '贵州茅台：关于回购股份实施进展的公告';
+  const response = {content:[{type:'text',text:JSON.stringify({code:1,msg:'success',
+    data:JSON.stringify([{'公告标题':title,'公告片段内容':'不入链的检索片段','日期':'2025-04-08'}])})}]};
+  const reference = {title,date:'2025-04-08',url:'http://news.10jqka.com.cn/field/sn/20250408/51483387.shtml'};
+  const [item] = normalizeNotices(response,[reference]);
+  assert.equal(item.url,'https://news.10jqka.com.cn/field/sn/20250408/51483387.shtml');
+  assert.equal(item.precision,'仅日期');
+  assert.match(item.source,/iFinD 公告检索 · 扶摇公告链接/);
+  assert.doesNotMatch(JSON.stringify(item),/不入链的检索片段/);
+  for (const refs of [[{...reference,date:'2025-04-03'}],
+    [{...reference,url:'https://example.com/field/sn/20250408/51483387.shtml'}],
+    [reference,{...reference,url:'https://news.10jqka.com.cn/field/sn/20250408/51483388.shtml'}]]) {
+    assert.throws(()=>normalizeNotices(response,refs),{code:'unverified'});
+  }
+});
+
+test('iFinD 工具内部业务失败不会被当作合法空公告',()=>{
+  const response = {content:[{type:'text',text:JSON.stringify({code:5,msg:'不可用',data:'[]'})}]};
+  assert.throws(()=>normalizeNotices(response),{code:'upstream_error'});
+});
