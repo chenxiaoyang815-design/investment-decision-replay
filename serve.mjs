@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { loadCaseData } from './providers.mjs';
+import { generateReview, ReviewError } from './review.mjs';
 
 const files = {
   '/': ['index.html', 'text/html'],
@@ -11,6 +12,47 @@ const files = {
 const port = Number(process.env.PORT || 4088);
 let marketCache = null;
 let marketPending = null;
+let reviewRunning = false;
+const jsonHeaders = { 'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store' };
+
+async function serveReview(request,response) {
+  const origin = request.headers.origin;
+  if (origin && origin !== 'http://127.0.0.1:' + port && origin !== 'http://localhost:' + port) {
+    response.writeHead(403,jsonHeaders).end(JSON.stringify({message:'当前来源无法调用本地复盘接口。'}));
+    return;
+  }
+  if (!request.headers['content-type']?.startsWith('application/json')) {
+    response.writeHead(415,jsonHeaders).end(JSON.stringify({message:'复盘请求格式不支持。'}));
+    return;
+  }
+  if (reviewRunning) {
+    response.writeHead(429,jsonHeaders).end(JSON.stringify({message:'已有复盘请求正在处理。'}));
+    return;
+  }
+  reviewRunning = true;
+  try {
+    let raw = '';
+    for await (const chunk of request) {
+      raw += chunk;
+      if (Buffer.byteLength(raw) > 1024) throw new ReviewError('invalid_input','复盘请求超出长度限制。');
+    }
+    let input;
+    try { input = JSON.parse(raw); } catch { throw new ReviewError('invalid_input','复盘请求 JSON 无效。'); }
+    if (!input || typeof input !== 'object' || Object.keys(input).length !== 2 ||
+        typeof input.profile !== 'string' || typeof input.view !== 'string') {
+      throw new ReviewError('invalid_input','复盘请求仅接受模拟焦点和视角。');
+    }
+    const result = await generateReview(input);
+    response.writeHead(200,jsonHeaders).end(JSON.stringify(result));
+  } catch(error) {
+    const known = error instanceof ReviewError;
+    const code = known ? error.code : 'internal';
+    response.writeHead(code === 'invalid_input' ? 400 : code === 'unconfigured' ? 503 : 502,jsonHeaders)
+      .end(JSON.stringify({code,message:known ? error.message : '复盘模型服务暂时不可用。'}));
+  } finally {
+    reviewRunning = false;
+  }
+}
 
 async function serveMarket(response) {
   const headers = { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' };
@@ -35,6 +77,10 @@ const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url,'http://localhost');
   if (pathname === '/api/market' && request.method === 'GET') {
     await serveMarket(response);
+    return;
+  }
+  if (pathname === '/api/review' && request.method === 'POST') {
+    await serveReview(request,response);
     return;
   }
   const entry = Object.hasOwn(files,pathname) ? files[pathname] : null;

@@ -42,6 +42,8 @@ button,.chip{border:1px solid transparent;background:transparent;border-radius:7
 .secondary,.chip{background:white;border-color:var(--edge)}
 .secondary:hover,.chip:hover{background:#edf6f3}
 .actions,.chips{display:flex;flex-wrap:wrap;gap:8px}
+.focus-select{display:block;width:100%;margin:6px 0}
+#ai-scope{margin-bottom:10px}
 .evidence{border-top:1px solid var(--edge)}
 .evidence summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;padding:12px 0;list-style:none}
 .evidence summary::-webkit-details-marker{display:none}

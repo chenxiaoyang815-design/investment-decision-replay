@@ -1,4 +1,4 @@
-import { cases, liveCase, withCaseData, timeline, candidates, reviewWithDevice } from './core.js';
+import { cases, liveCase, withCaseData, timeline, candidates } from './core.js';
 
 const get = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -147,7 +147,9 @@ function renderFindings(items) {
 function resetReview() {
   active?.abort();
   active = null;
-  get('run-ai').disabled = false;
+  get('run-ai').disabled = record.id !== 'live';
+  get('focus').disabled = record.id !== 'live';
+  get('ai-scope').textContent = record.id === 'live' ? 'AI 使用预设模拟理由与公开交易所信息。' : '此构造案例提供规则复盘。';
   get('review-status').textContent = '选择一种方式查看当前视角的复盘。';
   get('findings').replaceChildren();
 }
@@ -193,29 +195,28 @@ async function loadMarket() {
 }
 async function showAI() {
   resetReview();
-  const options = candidates(record, view);
-  if (!options.length) {
-    get('review-status').textContent = '当前视角没有足够证据供 AI 筛选。';
-    return;
-  }
+  if (record.id !== 'live') return;
+  const optionItems = candidates(record,view);
   const controller = new AbortController();
   active = controller;
-  const timer = setTimeout(() => controller.abort(), 60000);
+  const timer = setTimeout(() => controller.abort(), 23000);
   get('run-ai').disabled = true;
-  get('review-status').textContent = '正在等待端侧模型，首次运行可能下载模型。';
+  get('review-status').textContent = '正在生成历史决策复盘…';
   try {
-    const evidence = timeline(record, view).filter(row => !row.state);
-    const input = get('reflection').value.trim();
-    const items = await reviewWithDevice(globalThis.LanguageModel, options, evidence, input, controller.signal);
+    const result = await fetch('./api/review',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({profile:get('focus').value,view}),signal:controller.signal});
+    const payload = await result.json().catch(() => null);
+    if (!result.ok || !Array.isArray(payload?.findings)) throw new Error(payload?.message ?? '服务端模型暂时不可用。');
     if (active !== controller || controller.signal.aborted) return;
-    get('review-status').textContent = '端侧 AI 已筛选经过校验的复盘发现。';
-    renderFindings(items);
+    get('review-status').textContent = 'AI 复盘 · 点击证据核对，再保存检查项。';
+    const proven = optionItems.filter(item => ['已核实事实','行情事实'].includes(item.category));
+    renderFindings([...proven,...payload.findings]);
   } catch (error) {
     if (active !== controller) return;
     get('review-status').textContent =
-      (controller.signal.aborted ? '端侧模型运行超时' : (error instanceof Error ? error.message : '端侧模型调用失败')) +
-      '。以下为规则复盘。';
-    renderFindings(options);
+      (controller.signal.aborted ? '模型运行超时。' : (error instanceof Error ? error.message : '服务端模型调用失败。')) +
+      ' 以下为规则复盘。';
+    renderFindings(optionItems);
   } finally {
     clearTimeout(timer);
     if (active === controller) {
@@ -234,7 +235,6 @@ get('case').addEventListener('change', event => {
   marketRequest?.abort();
   marketRequest = null;
   view = 'before';
-  get('reflection').value = '';
   if (event.target.value === 'live') {
     loadMarket();
     return;
@@ -245,6 +245,7 @@ get('case').addEventListener('change', event => {
 });
 get('run-rules').addEventListener('click', showRules);
 get('run-ai').addEventListener('click', showAI);
+get('focus').addEventListener('change',resetReview);
 get('reload-market').addEventListener('click', loadMarket);
 renderTimeline();
 renderSaved();

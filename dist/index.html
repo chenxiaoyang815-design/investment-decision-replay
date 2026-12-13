@@ -48,9 +48,14 @@
       </section>
       <section class="panel review" aria-labelledby="review-title">
         <div class="panel-head"><div><h2 id="review-title">复盘发现</h2><p class="sub">核对证据，再决定哪些经验值得保留。</p></div></div>
-        <label for="reflection">复盘备注 <span class="optional">可选 · 事后记录</span></label>
-        <textarea id="reflection" maxlength="300" rows="2" placeholder="例如：我想核对下单前是否看过公司层面的信息。"></textarea>
-        <div class="actions"><button id="run-ai" class="primary">用端侧 AI 筛选</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
+        <label for="focus">模拟复盘焦点</label>
+        <select id="focus" class="focus-select">
+          <option value="breadth">节后情绪回暖的证据</option>
+          <option value="disclosure">下单时公告是否可知</option>
+          <option value="process">是否提前记录反例</option>
+        </select>
+        <p class="sub" id="ai-scope">AI 使用预设模拟理由与公开交易所信息。</p>
+        <div class="actions"><button id="run-ai" class="primary">生成 AI 复盘</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
         <p id="review-status" class="status" role="status"></p>
         <div id="findings"></div>
       </section>

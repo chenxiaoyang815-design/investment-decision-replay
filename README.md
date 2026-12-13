@@ -11,6 +11,8 @@ npm run dev
 npm test
 # 可选，需要访问东方财富行情接口
 npm run test:live
+# 可选，需要 OpenAI 项目密钥和网络访问
+npm run test:model
 ```
 
 浏览器访问 `http://127.0.0.1:4088`。可选环境变量 `PORT` 默认 4088。真实行情走同源 `GET /api/market`。后续托管需要支持服务端请求，或提供同源等效接口。仅托管 `dist/` 时，构造案例仍可操作，真实行情会提示不可用。
@@ -23,6 +25,8 @@ npm run test:live
 | --- | --- |
 | `FUYAO_API_KEY` | 扶摇 API Key 管理页签发的值。服务端通过 `X-api-key` 发送。 |
 | `IFIND_MCP_AUTHORIZATION` | iFinD 官网为资讯 MCP 生成的 `Authorization` 头的完整值。程序原样发送该值。 |
+| `OPENAI_API_KEY` | OpenAI 项目密钥，仅由服务端读取。 |
+| `OPENAI_REVIEW_MODEL` | 可选，默认 `gpt-5-mini`，所选模型需兼容 Responses API 请求参数与结构化输出。 |
 
 运行 `npm run test:providers` 逐路检查账号权限、日线、日历及可回查公告数量。指令只报告来源、状态和记录数。未配置的供应商会显示为未配置。带凭据的生产响应尚待联测，尤其是 iFinD 公告工具的实际返回结构和案例日期覆盖。
 
@@ -30,7 +34,7 @@ npm run test:live
 
 1. 默认进入贵州茅台 2025 年清明节后案例。工作台首先显示模拟下单前已有的记录。
 2. 切到完整复盘，检查同日收盘价与次日行情。可切换构造案例比较盘后公告、未知时点或数据缺失。展开记录可查看原始字段、统计口径及公开来源链接。
-3. 选择规则复盘，或在支持 Prompt API 的桌面 Chrome 上使用端侧 AI。可填写事后备注为模型筛选提供上下文。
+3. 在真实行情案例里选一个模拟复盘焦点，再点「生成 AI 复盘」；也可直接查看规则复盘。构造案例提供规则复盘。
 4. 点击发现中的证据编号确认来源，将建议的检查项加入清单并修改措辞。清单仅保存到当前浏览器。
 
 ## 数据与边界
@@ -39,10 +43,11 @@ npm run test:live
 - 行情端点固定证券和日期，不接收用户参数。服务端校验证券与字段，只缓存完整结果 5 分钟，失败时不使用过期响应。行情保留原始字段、接口地址和拉取时间。
 - 日线按该交易日的 15:00 收盘边界切分，数据商实际入库时间未知。只给出公告发布日期时，真实案例采用当日末作为可知时间上界。构造案例中与成交同日且缺少具体时间的事件留待确认。
 - 以公开可知时间和交易时点比较。缺少带时区的具体时间就标为待确认。冲突数据可见，但不进入可用归因。
-- 模型只从当前证据支持的条目中挑选，浏览器端检查结构、候选范围及证据引用，再显示固定文案。模型不可用或出错时有明确状态和规则结果。
-- 备注仅供端侧模型筛选，属于事后回忆。当前行情窗口固定，尚无任意标的、交易导入、实时行情或账户同步。
+- 同源 `POST /api/review` 仅接受模拟焦点和当前视角。服务端向 OpenAI 发送固定的匿名模拟记录和公开交易所信息，并设 `store:false`。供应商原始回包、私人持仓与自由输入不在模型请求中。行情数值及个股或指数比较继续由规则计算。
+- 模型针对焦点生成待核对的问句，服务端检查结构、引用和输出边界，并映射到可编辑的检查项。模型不可用、输出校验失败或超时时，页面显示原因并回到规则复盘。
+- 当前行情窗口固定，尚无任意标的、交易导入、实时行情或账户同步。公开部署时需要将本地来源校验替换为指定生产站点来源，并配置适合公开访问的限流和额度保护。
 - 结果用于还原事实、讨论可能解释和记录需要再核实的问题。模型无行情预测、收益承诺和交易建议生成入口。
 
-数据说明参考 [东方财富行情页面](https://quote.eastmoney.com/sh600519.html)、[上交所休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20250327_10776462.shtml)、[扶摇快速开始](https://fuyao.aicubes.cn/docs/quickstart/) 和 [iFinD MCP 配置指南](https://mcp.51ifind.com/#/docs/guide-prepare)。公开托管前需确认账号的数据展示权益。市场宽度、历史分钟行情与服务端生成式 AI 仍未接入。端侧 AI 参考 [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api)。
+数据说明参考 [东方财富行情页面](https://quote.eastmoney.com/sh600519.html)、[上交所休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20250327_10776462.shtml)、[扶摇快速开始](https://fuyao.aicubes.cn/docs/quickstart/) 和 [iFinD MCP 配置指南](https://mcp.51ifind.com/#/docs/guide-prepare)。公开托管前需确认账号的数据展示权益。市场宽度、历史分钟行情仍待接入。模型接口参考 [OpenAI 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs)。
 
 参见 [AI 使用与验证记录](AI-USE.md) 和 [测试说明](TESTING.md)。
