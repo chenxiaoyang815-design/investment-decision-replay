@@ -5,6 +5,8 @@ marketUrl.search = new URLSearchParams({
 }).toString();
 
 const expectedDates = ['2025-04-03','2025-04-07','2025-04-08'];
+export const indexUrl = new URL(marketUrl);
+indexUrl.searchParams.set('secid','1.000001');
 
 export class MarketError extends Error {
   constructor(code, message) {
@@ -13,11 +15,11 @@ export class MarketError extends Error {
   }
 }
 
-export function normalizeMarket(payload) {
+export function normalizeMarket(payload, isIndex = false) {
   if (payload?.rc !== 0) throw new MarketError('upstream_error','行情接口返回业务错误。');
   const data = payload.data;
   if (data == null) throw new MarketError('missing','行情接口未返回该标的数据。');
-  if (data.code !== '600519' || data.market !== 1 || !Array.isArray(data.klines)) {
+  if (data.code !== (isIndex ? '000001' : '600519') || data.market !== 1 || !Array.isArray(data.klines)) {
     throw new MarketError('invalid','行情的标的或字段与请求不一致。');
   }
   const byDate = new Map();
@@ -37,19 +39,19 @@ export function normalizeMarket(payload) {
     byDate.set(date,{ date, open, close, high, low, volume, turnover, raw:row });
   }
   return {
-    code:'600519.SH',
-    source:'东方财富历史行情',
-    sourceUrl:marketUrl.href,
+    code:isIndex ? '000001.SH' : '600519.SH',
+    source:isIndex ? '东方财富指数历史行情' : '东方财富历史行情',
+    sourceUrl:(isIndex ? indexUrl : marketUrl).href,
     bars:expectedDates.flatMap(date => byDate.has(date) ? [byDate.get(date)] : []),
     missing:expectedDates.filter(date => !byDate.has(date))
   };
 }
 
-export async function fetchMarket(fetcher = fetch) {
+export async function fetchMarket(fetcher = fetch, isIndex = false) {
   let response;
   let payload;
   try {
-    response = await fetcher(marketUrl, {
+    response = await fetcher(isIndex ? indexUrl : marketUrl, {
       signal:AbortSignal.timeout(8000),
       headers:{ Accept:'application/json' },
       redirect:'error'
@@ -62,5 +64,5 @@ export async function fetchMarket(fetcher = fetch) {
     if (error instanceof SyntaxError) throw new MarketError('invalid','行情接口未返回有效 JSON。');
     throw new MarketError('network','行情接口网络连接失败。');
   }
-  return { ...normalizeMarket(payload), fetchedAt:new Date().toISOString() };
+  return { ...normalizeMarket(payload,isIndex), fetchedAt:new Date().toISOString() };
 }

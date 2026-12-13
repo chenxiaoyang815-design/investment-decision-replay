@@ -71,7 +71,7 @@ export function withCaseData(data) {
   const record = data.market ? withLiveMarket(data.market) : liveCase;
   const warnings = [];
   const labels = { fuyaoStock:'扶摇个股', fuyaoIndex:'扶摇指数', fuyaoCalendar:'扶摇交易日历',
-    ifind:'iFinD 公告', eastmoney:'东方财富个股' };
+    ifind:'iFinD 公告', eastmoney:'东方财富个股', eastmoneyIndex:'东方财富指数' };
   for (const [name,status] of Object.entries(data.statuses)) {
     if (status.state === 'failed' && labels[name]) warnings.push(labels[name] + ' · ' + status.message);
   }
@@ -83,10 +83,11 @@ export function withCaseData(data) {
     time:'2025-04-03 至 2025-04-08',known:null,source:'扶摇交易日历',
     sourceUrl:'https://fuyao.aicubes.cn/docs/api-reference/calendar/',
     fields:{'交易日':data.calendar.join('、'),'时点口径':'复盘时用于核对日期，原始公开时点未提供。'} });
-  for (const [slot,bar] of (data.index?.bars ?? []).entries()) {
+  const indexIds = { '2025-04-03':'I1','2025-04-07':'I2','2025-04-08':'I3' };
+  for (const bar of data.index?.bars ?? []) {
     const closeAt = bar.date + 'T15:00:00+08:00';
-    rows.push({ id:'I' + (slot + 1),kind:'指数',title:bar.date.slice(5) + ' 上证综指收盘 ' + bar.close.toFixed(2) + ' 点',
-      time:closeAt,known:closeAt,source:'扶摇指数历史行情',sourceUrl:data.index.sourceUrl,
+    rows.push({ id:indexIds[bar.date],kind:'指数',title:bar.date.slice(5) + ' 上证综指收盘 ' + bar.close.toFixed(2) + ' 点',
+      time:closeAt,known:closeAt,source:data.index.source,sourceUrl:data.index.sourceUrl,
       date:bar.date,close:bar.close,fields:{'标的':data.index.code,'原始字段':bar.raw,
         '请求编号':data.index.requestId ?? '未提供','接口获取时间':data.index.fetchedAt,
         '时点口径':'指数日线收盘值，单位为点。按 15:00 收盘归类，数据商实际入库时间未知。'} });
@@ -148,7 +149,7 @@ export function candidates(record, view) {
         ids:['K1','K2'], checklist:'复盘跨假期交易时，明确前收盘基准、复权口径和行情可知时点。' });
       const indexBefore = [...available.values()].find(row => row.kind === '指数' && row.date === '2025-04-03');
       const indexAfter = [...available.values()].find(row => row.kind === '指数' && row.date === '2025-04-07');
-      if (indexBefore && indexAfter && available.get('K1').source === '扶摇历史行情') {
+      if (indexBefore && indexAfter) {
         const benchmark = (indexAfter.close / indexBefore.close - 1) * 100;
         const difference = (close / prior - 1) * 100 - benchmark;
         result.push({ key:'liveBenchmark', category:'行情事实',title:'个股与上证综指的同期对照',

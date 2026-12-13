@@ -1,4 +1,4 @@
-import { cases, liveCase, withCaseData, timeline, candidates } from './core.js';
+import { cases, liveCase, withCaseData, timeline, candidates } from './core.js?v=3';
 
 const get = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -18,6 +18,7 @@ let record = liveCase;
 let view = 'before';
 let active = null;
 let marketRequest = null;
+let snapshotId = null;
 let saved = [];
 try {
   const cached = JSON.parse(localStorage.getItem(key) ?? '[]');
@@ -149,7 +150,7 @@ function resetReview() {
   active = null;
   get('run-ai').disabled = record.id !== 'live';
   get('focus').disabled = record.id !== 'live';
-  get('ai-scope').textContent = record.id === 'live' ? 'AI 使用预设模拟理由与公开交易所信息。' : '此构造案例提供规则复盘。';
+  get('ai-scope').textContent = record.id === 'live' ? 'AI 使用模拟理由、公开交易所信息和当前视角的行情摘要。' : '此构造案例提供规则复盘。';
   get('review-status').textContent = '选择一种方式查看当前视角的复盘。';
   get('findings').replaceChildren();
 }
@@ -162,6 +163,7 @@ async function loadMarket() {
   marketRequest?.abort();
   const controller = new AbortController();
   marketRequest = controller;
+  snapshotId = null;
   record = liveCase;
   resetReview();
   renderTimeline();
@@ -172,12 +174,15 @@ async function loadMarket() {
     const response = await fetch('./api/market', { signal:controller.signal, cache:'no-store' });
     const data = await response.json().catch(() => null);
     if (!response.ok) throw new Error(data?.message ?? '行情服务无响应。');
-    if (!data?.statuses || !Array.isArray(data.notices)) throw new Error('复盘数据服务返回格式异常。');
+    if (!data?.statuses?.fuyaoStock || !data.statuses.ifind || !Array.isArray(data.notices) ||
+        typeof data.snapshotId !== 'string') throw new Error('页面与行情服务版本不一致，请刷新页面后重试。');
     if (marketRequest !== controller) return;
     record = withCaseData(data);
+    snapshotId = data.snapshotId;
     const marketLabel = data.market ? data.market.source + (data.market.missing.length ? '（部分缺失）' : ' · 不复权') : '个股行情未就绪';
     const badge = {ok:'已读取',partial:'部分缺失',failed:'读取失败',unconfigured:'未配置'};
-    get('market-status').textContent = [marketLabel, '扶摇 ' + badge[data.statuses.fuyaoStock.state],
+    const indexLabel = data.index ? data.index.source + (data.index.missing.length ? '（部分缺失）' : '') : '指数行情未就绪';
+    get('market-status').textContent = [marketLabel,indexLabel,'扶摇 ' + badge[data.statuses.fuyaoStock.state],
       'iFinD 公告 ' + badge[data.statuses.ifind.state]].join(' ｜ ');
   } catch (error) {
     if (marketRequest !== controller) return;
@@ -204,9 +209,13 @@ async function showAI() {
   get('review-status').textContent = '正在生成历史决策复盘…';
   try {
     const result = await fetch('./api/review',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({profile:get('focus').value,view}),signal:controller.signal});
+      body:JSON.stringify({profile:get('focus').value,view,snapshotId:snapshotId ?? undefined}),signal:controller.signal});
     const payload = await result.json().catch(() => null);
     if (!result.ok || !Array.isArray(payload?.findings)) throw new Error(payload?.message ?? '服务端模型暂时不可用。');
+    const visibleIds = new Set(timeline(record,view).filter(row => !row.state).map(row => row.id));
+    if (payload.findings.some(item => !Array.isArray(item.ids) || item.ids.some(id => !visibleIds.has(id)))) {
+      throw new Error('复盘引用与当前页面的证据不一致，请重新读取行情。');
+    }
     if (active !== controller || controller.signal.aborted) return;
     get('review-status').textContent = 'AI 复盘 · 点击证据核对，再保存检查项。';
     const proven = optionItems.filter(item => ['已核实事实','行情事实'].includes(item.category));

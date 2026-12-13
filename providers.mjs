@@ -227,13 +227,24 @@ export async function loadCaseData(env = process.env, fetcher = fetch) {
   if (stockResult.value?.missing.length) statuses.fuyaoStock = {state:'partial'};
   if (indexResult.value?.missing.length) statuses.fuyaoIndex = {state:'partial'};
   let market = stockResult.value;
+  let benchmark = indexResult.value;
   // Conflicting or malformed primary evidence stays visible as an error rather than being replaced.
   const allowFallback = !['conflict','invalid'].includes(statuses.fuyaoStock.code);
-  if (!market && allowFallback) {
-    const [fallback] = await Promise.allSettled([fetchMarket(fetcher)]);
-    statuses.eastmoney = providerStatus(fallback,'东方财富行情');
-    market = fallback.value;
+  const indexFallback = !benchmark && !['conflict','invalid'].includes(statuses.fuyaoIndex.code);
+  if ((!market && allowFallback) || indexFallback) {
+    const [fallback,fallbackIndex] = await Promise.allSettled([
+      !market && allowFallback ? fetchMarket(fetcher) : null,
+      indexFallback ? fetchMarket(fetcher,true) : null
+    ]);
+    if (!market && allowFallback) {
+      statuses.eastmoney = providerStatus(fallback,'东方财富个股行情');
+      market = fallback.value;
+    }
+    if (indexFallback) {
+      statuses.eastmoneyIndex = providerStatus(fallbackIndex,'东方财富指数行情');
+      benchmark = fallbackIndex.value;
+    }
   }
-  return {market:market ?? null,index:indexResult.value ?? null,calendar:calendarResult.value ?? null,
+  return {market:market ?? null,index:benchmark ?? null,calendar:calendarResult.value ?? null,
     notices:noticesResult.value ?? [],statuses};
 }

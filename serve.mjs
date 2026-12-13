@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { loadCaseData } from './providers.mjs';
 import { generateReview, ReviewError } from './review.mjs';
@@ -12,6 +13,7 @@ const files = {
 const port = Number(process.env.PORT || 4088);
 let marketCache = null;
 let marketPending = null;
+let latestCase = null;
 let reviewRunning = false;
 const jsonHeaders = { 'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store' };
 
@@ -38,16 +40,20 @@ async function serveReview(request,response) {
     }
     let input;
     try { input = JSON.parse(raw); } catch { throw new ReviewError('invalid_input','复盘请求 JSON 无效。'); }
-    if (!input || typeof input !== 'object' || Object.keys(input).length !== 2 ||
-        typeof input.profile !== 'string' || typeof input.view !== 'string') {
+    if (!input || typeof input !== 'object' || Object.keys(input).some(key => !['profile','view','snapshotId'].includes(key)) ||
+        typeof input.profile !== 'string' || typeof input.view !== 'string' ||
+        (input.snapshotId !== undefined && (typeof input.snapshotId !== 'string' || !/^[\da-f-]{36}$/.test(input.snapshotId)))) {
       throw new ReviewError('invalid_input','复盘请求仅接受模拟焦点和视角。');
     }
-    const result = await generateReview(input);
+    const data = latestCase && latestCase.data.snapshotId === input.snapshotId &&
+      Date.now() < latestCase.expires ? latestCase.data : null;
+    if (input.snapshotId && !data) throw new ReviewError('expired','当前行情快照已更新或过期，请重新读取行情。');
+    const result = await generateReview(input,process.env,fetch,data);
     response.writeHead(200,jsonHeaders).end(JSON.stringify(result));
   } catch(error) {
     const known = error instanceof ReviewError;
     const code = known ? error.code : 'internal';
-    response.writeHead(code === 'invalid_input' ? 400 : code === 'unconfigured' ? 503 : 502,jsonHeaders)
+    response.writeHead(code === 'invalid_input' ? 400 : code === 'expired' ? 409 : code === 'unconfigured' ? 503 : 502,jsonHeaders)
       .end(JSON.stringify({code,message:known ? error.message : '复盘模型服务暂时不可用。'}));
   } finally {
     reviewRunning = false;
@@ -58,7 +64,9 @@ async function serveMarket(response) {
   const headers = { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' };
   try {
     if (!marketCache || Date.now() >= marketCache.expires) {
-      marketPending ??= loadCaseData().then(data => {
+      marketPending ??= loadCaseData().then(result => {
+        const data = { ...result, snapshotId:randomUUID() };
+        latestCase = { data,expires:Date.now() + 300_000 };
         if (data.market && !data.market.missing.length && !data.index?.missing.length &&
             Object.values(data.statuses).every(status => status.state !== 'failed')) {
           marketCache = { data, expires:Date.now() + 300_000 };
@@ -90,7 +98,7 @@ const server = createServer(async (request, response) => {
   }
   try {
     const bytes = await readFile(new URL('./dist/' + entry[0], import.meta.url));
-    response.writeHead(200, { 'Content-Type': entry[1] + '; charset=utf-8' }).end(bytes);
+    response.writeHead(200, { 'Content-Type': entry[1] + '; charset=utf-8', 'Cache-Control':'no-store' }).end(bytes);
   } catch {
     response.writeHead(500).end();
   }

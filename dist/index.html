@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="按交易时点还原投资决策，把复盘发现保存到下次决策清单。">
   <title>决策回看</title>
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?v=3">
+  <script type="module" src="./app.js?v=3"></script>
 </head>
 <body>
   <header class="top"><div class="wrap top-inner">
@@ -54,7 +54,7 @@
           <option value="disclosure">下单时公告是否可知</option>
           <option value="process">是否提前记录反例</option>
         </select>
-        <p class="sub" id="ai-scope">AI 使用预设模拟理由与公开交易所信息。</p>
+        <p class="sub" id="ai-scope">AI 使用模拟理由、公开交易所信息和当前视角的行情摘要。</p>
         <div class="actions"><button id="run-ai" class="primary">生成 AI 复盘</button><button id="run-rules" class="secondary">查看规则复盘</button></div>
         <p id="review-status" class="status" role="status"></p>
         <div id="findings"></div>
