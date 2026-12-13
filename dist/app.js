@@ -384,7 +384,7 @@ function updateCategories(preferred) {
 
 async function loadCatalog() {
   try {
-    const response = await fetch('./api/data/catalog',{signal:AbortSignal.timeout(6000)});
+    const response = await fetch('./api/data/catalog',{signal:AbortSignal.timeout(16000)});
     if (!response.ok) throw new Error();
     const payload = await response.json();
     catalog = payload.categories;
@@ -864,7 +864,7 @@ async function loadDirectory() {
   directoryLoading = true;
   get('directory-count').textContent = '正在读取接口目录…';
   try {
-    const response = await fetch('./fuyao-inventory.json',{signal:AbortSignal.timeout(7000)});
+    const response = await fetch('./fuyao-inventory.json',{signal:AbortSignal.timeout(16000)});
     if (!response.ok) throw new Error();
     inventory = await response.json();
     const coverage = inventory.coverage;

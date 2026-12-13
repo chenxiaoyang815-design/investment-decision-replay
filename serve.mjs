@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import { loadCaseData } from './providers.mjs';
 import { generateReview, ReviewError } from './review.mjs';
 import { describeCategories, hasDataCategory, loadDataCategory, selectedTicker } from './data-explorer.mjs';
@@ -43,6 +44,14 @@ const demoWindow = 60_000;
 const localDataPaths = new Set(['/api/data/example','/api/data/query','/api/data/parquet','/api/data/detail','/api/tickers']);
 const caseDataCategories = new Set(['stock','index','calendar']);
 const demoCaps = {review:[50,10],market:[100,15],data:[160,35]};
+const inventoryBytes = await readFile(new URL('./FUYAO-API-inventory.json',import.meta.url));
+const compressedInventory = gzipSync(inventoryBytes);
+function acceptsGzip(request) {
+  return (request.headers['accept-encoding'] ?? '').split(',').some(entry=>{
+    const [encoding,quality = 'q=1'] = entry.trim().toLowerCase().split(';');
+    return encoding.trim() === 'gzip' && Number(quality.trim().slice(2)) > 0;
+  });
+}
 
 function demoAllowed(request,response,path,params) {
   if (!path.startsWith('/api/')) return true;
@@ -91,24 +100,32 @@ function cachedData(key,load,ttl = 60_000) {
   return cached.promise;
 }
 
-function json(response,status,value) {
-  response.writeHead(status,jsonHeaders).end(JSON.stringify(value));
+function json(response,status,value,request) {
+  const body = JSON.stringify(value);
+  if (request && body.length >= 4096) {
+    const headers = {...jsonHeaders,Vary:'Accept-Encoding'};
+    if (acceptsGzip(request)) {
+      return response.writeHead(status,{...headers,'Content-Encoding':'gzip'}).end(gzipSync(body));
+    }
+    return response.writeHead(status,headers).end(body);
+  }
+  response.writeHead(status,jsonHeaders).end(body);
 }
 
-async function serveDataRequest(path,params,response) {
+async function serveDataRequest(path,params,request,response) {
   try {
     if (path === '/api/data/catalog') {
       const categories = describeCategories();
       const extra = describeExtraOperations();
       const operations = describeOpenOperations();
       return json(response,200,{categories:publicDemo ? publicCatalog(categories,extra,operations) : [...categories,...extra],
-        operations,assets:assetTypes,publicDemo});
+        operations,assets:assetTypes,publicDemo},request);
     }
     if (path === '/api/data/preview' && publicDemo) {
       if (params.size !== 1 || !params.has('operation')) throw new MarketError('input','公开样例只接受一个接口名称。');
       const operation = getOperation(params.get('operation'));
       const ttl = operation.path.startsWith('/api/dump/') ? 1_800_000 : 300_000;
-      return json(response,200,await cachedData(JSON.stringify(['preview',operation.path]),()=>loadPublicExample(operation),ttl));
+      return json(response,200,await cachedData(JSON.stringify(['preview',operation.path]),()=>loadPublicExample(operation),ttl),request);
     }
     if (path === '/api/data/preview') {
       return json(response,404,{code:'not_found',message:'此入口用于公开演示。'});
@@ -154,7 +171,7 @@ async function serveDataRequest(path,params,response) {
     const selection = selectedTicker(category,params.get('code'),params.get('asset_type'));
     const ttl = publicDemo && !caseDataCategories.has(category) ? 300_000 : 60_000;
     return json(response,200,await cachedData(JSON.stringify([category,selection]),
-      ()=>loadDataCategory(category,process.env,fetch,selection),ttl));
+      ()=>loadDataCategory(category,process.env,fetch,selection),ttl),request);
   } catch (error) {
     const statuses = {input:400,not_found:404,not_ready:404,unsupported:422,rate_limit:429,too_large:413};
     const timeout = ['TimeoutError','AbortError'].includes(error.name) || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
@@ -251,7 +268,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if ((['/api/data','/api/data/catalog','/api/data/preview'].includes(pathname) || localDataPaths.has(pathname)) && request.method === 'GET') {
-    await serveDataRequest(pathname,searchParams,response);
+    await serveDataRequest(pathname,searchParams,request,response);
     return;
   }
   const entry = Object.hasOwn(files,pathname) ? files[pathname] : null;
@@ -260,6 +277,13 @@ const server = createServer(async (request, response) => {
     return;
   }
   try {
+    if (pathname === '/fuyao-inventory.json') {
+      const headers = {...jsonHeaders,Vary:'Accept-Encoding'};
+      if (acceptsGzip(request)) {
+        return response.writeHead(200,{...headers,'Content-Encoding':'gzip'}).end(compressedInventory);
+      }
+      return response.writeHead(200,headers).end(inventoryBytes);
+    }
     const bytes = await readFile(new URL('./dist/' + entry[0], import.meta.url));
     response.writeHead(200, { 'Content-Type': entry[1] + '; charset=utf-8', 'Cache-Control':'no-store' }).end(bytes);
   } catch {
